@@ -1,0 +1,31 @@
+# Rust build output and editor state
+/native/target/
+/native/.gradle/
+/native/.idea/
+/native/local.properties
+*.log
+# Third-party legacy build binaries, never commit
+/legacy/build/
+/legacy/dist/
+/legacy/builder/lib/
+/legacy/builder/assets/sdk/
+/legacy/builder/assets/rootfs-arm64.tar.gz
+/legacy/builder/assets/devkey.pk8
+/legacy/builder/assets/devcert.der
+/legacy/builder/assets/template-unsigned.apk
+/legacy/.gradle/
+**/__pycache__/
+**/*.pyc
+**/.env
+**/.env.*
+**/*.pem
+**/*.p12
+**/*.jks
+**/*.keystore
+*.pk8
+*.key
+*.pfx
+*.pass
+*.idsig
+/dist/
+/signing/

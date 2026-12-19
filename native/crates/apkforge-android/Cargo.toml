@@ -1,0 +1,69 @@
+[package]
+name = "apkforge-android"
+version = "1.8.5"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+name = "apkforge_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+apkforge-core = { path = "../apkforge-core" }
+apkforge-packager = { path = "../apkforge-packager", optional = true }
+apkforge-runtime = { path = "../apkforge-runtime" }
+apkforge-preview = { path = "../apkforge-preview" }
+apkforge-agent = { path = "../apkforge-agent", optional = true }
+
+eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[features]
+default = []
+# Enabling this adds on-device HTML->APK packaging and per-project certificate
+# generation in Rust; the rcgen/ring backend needs Android NDK Clang.
+native-html-build = ["dep:apkforge-packager", "apkforge-packager/project-keygen"]
+# Compile the Android JNI integrations independently without the C crypto
+# backend, so ARM64 cross-checks run even on machines without the NDK.
+android-bridge-check = []
+# Optional HTTPS bridge to the user's official Qwen Code CLI on Linux.
+qwen-agent = ["dep:apkforge-agent"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+android_logger = "0.15"
+log = "0.4"
+
+[package.metadata.android]
+package = "org.apkforge.mobile"
+manifest_override = "AndroidManifest.xml"
+apk_name = "APKForge-Upgrade-Candidate"
+# Bundle only the verified ~330 KiB PRoot launcher/loader, not Debian itself.
+runtime_libs = "runtime-libs"
+# Include the original GPL license alongside the native PRoot runtime.
+assets = "release-assets"
+build_targets = ["aarch64-linux-android"]
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "APKForge AI"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+exported = true
+config_changes = "orientation|keyboardHidden|screenSize"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "apkforge_android"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

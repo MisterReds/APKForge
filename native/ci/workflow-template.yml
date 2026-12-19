@@ -1,0 +1,105 @@
+name: APKForge Native Android (Rust)
+
+on:
+  push:
+    branches:
+      - "feat/apkforge-rust-*"
+      - "ccr-1718daf4-f9madd"
+    paths:
+      - "apkforge/native/**"
+      - ".github/workflows/apkforge-native-android.yml"
+  pull_request:
+    paths:
+      - "apkforge/native/**"
+      - ".github/workflows/apkforge-native-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apkforge-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-native-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: apkforge/native
+        shell: bash
+    steps:
+      - name: Checkout this home monorepo
+        uses: actions/checkout@v4
+
+      - name: Official Rust stable + ARM64 Android
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          rustup target add aarch64-linux-android
+          rustc --version
+          cargo --version
+
+      - name: Verify formatting and Rust core unit tests
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo test -p apkforge-core --locked
+
+      - name: Install Android platform, build-tools and NDK
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Android SDK missing on hosted runner}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          "$SDKMANAGER" --install             "platforms;android-35"             "build-tools;35.0.0"             "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Cross-check Android Rust sources
+        run: |
+          set -euo pipefail
+          cargo check -p apkforge-android --target aarch64-linux-android --locked
+
+      - name: Install cargo-apk2 packager
+        run: |
+          set -euo pipefail
+          cargo install cargo-apk2 --version 1.5.0 --locked
+
+      - name: Build experimental native Rust APK
+        run: |
+          set -euo pipefail
+          cargo apk2 build -p apkforge-android --lib --release --target aarch64-linux-android
+
+      - name: Verify generated APK contents and size
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find target -type f -name '*.apk' -print)
+          if [[ "${#apks[@]}" -eq 0 ]]; then
+            echo "::error::Cargo build did not produce an APK"
+            exit 1
+          fi
+          printf 'Native APK artifacts: %s\n' "${apks[@]}"
+          for apk in "${apks[@]}"; do
+            echo "APK: $apk"
+            stat -c 'Size: %s bytes' "$apk"
+            unzip -Z1 "$apk" | tee /tmp/apkforge-apk-entries.txt
+            grep -q 'lib/arm64-v8a/libapkforge_android.so' /tmp/apkforge-apk-entries.txt
+            if grep -Eq '^assets/(rootfs|sdk)/' /tmp/apkforge-apk-entries.txt; then
+              echo "::error::Unexpected embedded SDK/rootfs"
+              exit 1
+            fi
+          done
+
+      - name: Upload experimental native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apkforge-native-rust-arm64
+          path: apkforge/native/target/**/*.apk
+          if-no-files-found: error
+          retention-days: 14

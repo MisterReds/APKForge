@@ -1,0 +1,12 @@
+[package]
+name = "apkforge-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[dependencies]
+apkforge-core = { path = "../apkforge-core" }
+getrandom = "0.4"
+percent-encoding = "2"

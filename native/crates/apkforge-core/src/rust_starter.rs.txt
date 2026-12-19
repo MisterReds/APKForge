@@ -1,0 +1,86 @@
+//! A dependency-free NativeActivity example. Change the four RGBA color bytes.
+use std::ffi::c_void;
+
+type WindowFn = unsafe extern "C" fn(*mut Activity, *mut c_void);
+type ActivityFn = unsafe extern "C" fn(*mut Activity);
+
+// Prefixes of the NDK's ANativeActivity and ANativeActivityCallbacks.
+#[repr(C)]
+struct Activity {
+    callbacks: *mut Callbacks,
+}
+#[repr(C)]
+struct Callbacks {
+    start: Option<ActivityFn>,
+    resume: Option<ActivityFn>,
+    save: Option<unsafe extern "C" fn(*mut Activity, *mut usize) -> *mut c_void>,
+    pause: Option<ActivityFn>,
+    stop: Option<ActivityFn>,
+    destroy: Option<ActivityFn>,
+    focus: Option<unsafe extern "C" fn(*mut Activity, i32)>,
+    window_created: Option<WindowFn>,
+    window_resized: Option<WindowFn>,
+    window_redraw: Option<WindowFn>,
+}
+#[repr(C)]
+struct Buffer {
+    width: i32,
+    height: i32,
+    stride: i32,
+    format: i32,
+    bits: *mut c_void,
+    reserved: [u32; 6],
+}
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_setBuffersGeometry(window: *mut c_void, w: i32, h: i32, format: i32) -> i32;
+    fn ANativeWindow_lock(window: *mut c_void, buffer: *mut Buffer, bounds: *mut c_void) -> i32;
+    fn ANativeWindow_unlockAndPost(window: *mut c_void) -> i32;
+}
+
+unsafe extern "C" fn draw(_: *mut Activity, window: *mut c_void) {
+    if window.is_null() {
+        return;
+    }
+    unsafe {
+        // WINDOW_FORMAT_RGBA_8888
+        if ANativeWindow_setBuffersGeometry(window, 0, 0, 1) != 0 {
+            return;
+        }
+        let mut buffer = std::mem::MaybeUninit::<Buffer>::uninit();
+        if ANativeWindow_lock(window, buffer.as_mut_ptr(), std::ptr::null_mut()) != 0 {
+            return;
+        }
+        let buffer = buffer.assume_init();
+        if !buffer.bits.is_null()
+            && buffer.format == 1
+            && buffer.width > 0
+            && buffer.height > 0
+            && buffer.stride >= buffer.width
+        {
+            let pixels = buffer.bits.cast::<[u8; 4]>();
+            for y in 0..buffer.height as usize {
+                for x in 0..buffer.width as usize {
+                    pixels
+                        .add(y * buffer.stride as usize + x)
+                        .write([92, 52, 189, 255]);
+                }
+            }
+        }
+        ANativeWindow_unlockAndPost(window);
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut Activity, _: *mut c_void, _: usize) {
+    unsafe {
+        if let Some(activity) = activity.as_mut()
+            && let Some(callbacks) = activity.callbacks.as_mut()
+        {
+            callbacks.window_created = Some(draw);
+            callbacks.window_resized = Some(draw);
+            callbacks.window_redraw = Some(draw);
+        }
+    }
+}

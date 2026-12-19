@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/apkforge-core", "crates/apkforge-android", "crates/apkforge-packager", "crates/apkforge-runtime", "crates/apkforge-preview", "crates/apkforge-agent"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.preview]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = "s"

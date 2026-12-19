@@ -1,0 +1,24 @@
+[package]
+name = "apkforge-packager"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[dependencies]
+apk = { package = "rust-apk", version = "=1.0.0", default-features = false }
+apkforge-core = { path = "../apkforge-core" }
+zeroize = "1"
+goblin = "=0.10.7"
+rcgen = { version = "=0.14.10", default-features = false, features = ["ring", "pem"], optional = true }
+
+# rust-apk 1.0.0 requires rsa pkcs1v15 but does not activate its feature.
+rsa = { version = "=0.10.0", features = ["pkcs1v15"] }
+
+[features]
+default = []
+# Android CI provides NDK's clang for the ring crypto backend.
+project-keygen = ["dep:rcgen"]
+
+[dev-dependencies]

@@ -1,0 +1,8 @@
+# Android NDK r27 defaults to 4 KiB ELF PT_LOAD alignment.
+# Support devices with 16 KiB OS pages in addition to traditional 4 KiB.
+# See https://developer.android.com/guide/practices/page-sizes
+[target.aarch64-linux-android]
+rustflags = [
+    "-C", "link-arg=-Wl,-z,max-page-size=16384",
+    "-C", "link-arg=-Wl,-z,common-page-size=16384",
+]

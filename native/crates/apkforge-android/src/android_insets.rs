@@ -1,0 +1,62 @@
+//! NativeActivity draws edge-to-edge on Android 15 when targeting API 35.
+//! Ask WindowManager for system bars and cutouts in physical pixels.
+use jni::{JValue, JavaVM, jni_sig, jni_str, objects::JObject, refs::Global};
+use winit::platform::android::activity::AndroidApp;
+
+pub fn read(app: &AndroidApp) -> jni::errors::Result<[i32; 4]> {
+    if app.config().sdk_version() < 35 {
+        return Ok([0; 4]);
+    }
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let raw = app.activity_as_ptr() as jni::sys::jobject;
+    vm.attach_current_thread(|env| {
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        let manager = env
+            .call_method(
+                &activity,
+                jni_str!("getWindowManager"),
+                jni_sig!("()Landroid/view/WindowManager;"),
+                &[],
+            )?
+            .l()?;
+        let metrics = env
+            .call_method(
+                &manager,
+                jni_str!("getCurrentWindowMetrics"),
+                jni_sig!("()Landroid/view/WindowMetrics;"),
+                &[],
+            )?
+            .l()?;
+        let insets = env
+            .call_method(
+                &metrics,
+                jni_str!("getWindowInsets"),
+                jni_sig!("()Landroid/view/WindowInsets;"),
+                &[],
+            )?
+            .l()?;
+        let types = jni_str!("android/view/WindowInsets$Type");
+        let bars = env
+            .call_static_method(types, jni_str!("systemBars"), jni_sig!("()I"), &[])?
+            .i()?;
+        let cutout = env
+            .call_static_method(types, jni_str!("displayCutout"), jni_sig!("()I"), &[])?
+            .i()?;
+        let safe = env
+            .call_method(
+                &insets,
+                jni_str!("getInsetsIgnoringVisibility"),
+                jni_sig!("(I)Landroid/graphics/Insets;"),
+                &[JValue::Int(bars | cutout)],
+            )?
+            .l()?;
+        Ok([
+            env.get_field(&safe, jni_str!("left"), jni_sig!("I"))?.i()?,
+            env.get_field(&safe, jni_str!("top"), jni_sig!("I"))?.i()?,
+            env.get_field(&safe, jni_str!("right"), jni_sig!("I"))?
+                .i()?,
+            env.get_field(&safe, jni_str!("bottom"), jni_sig!("I"))?
+                .i()?,
+        ])
+    })
+}

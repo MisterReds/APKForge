@@ -1,0 +1,14 @@
+[package]
+name = "apkforge-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = "=0.4.44"
+sha2 = "0.11"
+libc = "0.2"
+vt100 = "=0.18.1"
