@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Private, parallel-install preview only. Never signs the legacy upgrade.
+# Parallel-install preview only. Never signs the legacy upgrade.
 set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +12,7 @@ bin="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 --remap-path-prefix=$HOME=/build"
 version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$app/Cargo.toml")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 test -s "$sign/store.pass"
@@ -37,8 +38,8 @@ for node in (app,app.find("activity")):
     node.set(a+"label","APKForge Preview")
 manifest.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
-"$tools/aapt2" compile "$root/legacy/builder/res/drawable/icon.png" -o "$stage"
-"$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$app/release-assets" -o "$stage/unsigned.apk" "$stage/drawable_icon.png.flat"
+"$tools/aapt2" compile "$app/res/drawable/icon.xml" -o "$stage"
+"$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$app/release-assets" -o "$stage/unsigned.apk" "$stage/drawable_icon.xml.flat"
 mkdir -p "$stage/lib/arm64-v8a" "$root/dist"
 cp "$app"/runtime-libs/arm64-v8a/*.so "$stage/lib/arm64-v8a/"
 cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_android.so" "$stage/lib/arm64-v8a/"

@@ -488,7 +488,18 @@ impl ProjectStore {
                         match kind {
                             ProjectKind::Html => fs::write(
                                 dir.join("index.html"),
-                                "<!doctype html>\n<html lang=\"ru\"><meta charset=\"utf-8\"><title>APKForge</title><body><h1>Новый проект</h1></body></html>\n",
+                                concat!(
+                                    "<!doctype html>\n",
+                                    "<html lang=\"ru\">\n",
+                                    "  <head>\n",
+                                    "    <meta charset=\"utf-8\">\n",
+                                    "    <title>APKForge</title>\n",
+                                    "  </head>\n",
+                                    "  <body>\n",
+                                    "    <h1>Новый проект</h1>\n",
+                                    "  </body>\n",
+                                    "</html>\n"
+                                ),
                             )?,
                             ProjectKind::Rust => {
                                 fs::create_dir(dir.join("src"))?;

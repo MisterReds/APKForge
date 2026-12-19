@@ -18,6 +18,7 @@ mod android_proot;
     any(feature = "native-html-build", feature = "android-bridge-check")
 ))]
 mod android_share;
+mod design;
 
 use apkforge_core::{ProjectInfo, ProjectKind, ProjectStore};
 use eframe::egui;
@@ -123,6 +124,8 @@ pub struct ForgeApp {
     #[cfg(target_os = "android")]
     window_insets: Option<(egui::Vec2, [i32; 4])>,
     #[cfg(target_os = "android")]
+    ime: (i32, f64),
+    #[cfg(target_os = "android")]
     android_app: Option<winit::platform::android::activity::AndroidApp>,
     status: String,
     linux_status: String,
@@ -153,7 +156,7 @@ pub struct ForgeApp {
 impl ForgeApp {
     pub fn new(root: PathBuf) -> Self {
         let (store, status) = match ProjectStore::open(&root) {
-            Ok(store) => (Some(store), format!("Рабочая папка: {}", root.display())),
+            Ok(store) => (Some(store), String::new()),
             Err(error) => (None, format!("Невозможно открыть рабочую папку: {error}")),
         };
         Self {
@@ -177,6 +180,8 @@ impl ForgeApp {
             confirm_native_build: None,
             #[cfg(target_os = "android")]
             window_insets: None,
+            #[cfg(target_os = "android")]
+            ime: (0, 0.),
             #[cfg(target_os = "android")]
             android_app: None,
             status,
@@ -206,6 +211,10 @@ impl ForgeApp {
     }
 
     fn create(&mut self, kind: ProjectKind) {
+        if self.dirty {
+            self.status = "Сохрани изменения во вкладке «Код» перед созданием проекта.".into();
+            return;
+        }
         let Some(store) = &self.store else {
             self.status = "Хранилище недоступно".into();
             return;
@@ -291,97 +300,119 @@ impl ForgeApp {
     }
 
     fn render_projects(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Проекты");
-        ui.label("Создай приложение из HTML или открой проект на Rust.");
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Название");
-            ui.add(egui::TextEdit::singleline(&mut self.new_name).hint_text("Новый проект"));
+        design::card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            design::project_hero(ui);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .margin(egui::Margin::symmetric(12, 11))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Название проекта"),
+            );
+            let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_sized(
+                        [w, 44.],
+                        egui::Button::new(
+                            egui::RichText::new("+  HTML")
+                                .font(design::title(15.))
+                                .color(design::BG),
+                        )
+                        .fill(design::ORANGE)
+                        .stroke(egui::Stroke::NONE),
+                    )
+                    .clicked()
+                {
+                    self.create(ProjectKind::Html);
+                }
+                if ui
+                    .add_sized(
+                        [w, 44.],
+                        egui::Button::new(egui::RichText::new("+  Rust").font(design::title(15.))),
+                    )
+                    .clicked()
+                {
+                    self.create(ProjectKind::Rust);
+                }
+            });
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("+ HTML-проект").clicked() {
-                self.create(ProjectKind::Html);
-            }
-            if ui.button("+ Rust-проект").clicked() {
-                self.create(ProjectKind::Rust);
-            }
-        });
-        ui.separator();
+        ui.add_space(9.);
         let entries = self.store.as_ref().map(ProjectStore::list);
+        ui.horizontal(|ui| {
+            design::section(ui, "Мои проекты");
+            if let Some(Ok(list)) = &entries {
+                ui.label(
+                    egui::RichText::new(list.len().to_string())
+                        .color(design::MUTED)
+                        .size(14.),
+                );
+            }
+        });
         match entries {
             Some(Ok(projects)) if projects.is_empty() => {
-                ui.label(
-                    "Для первой сборки выбери «+ HTML-проект». Компилятор и интернет не нужны.",
-                );
+                design::card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.strong("Здесь появятся твои проекты");
+                    design::hint(
+                        ui,
+                        "Начни с HTML. Для первой сборки не нужны интернет и компилятор.",
+                    );
+                });
             }
             Some(Ok(projects)) => {
                 for project in projects {
-                    let caption = format!(
-                        "{}  ·  {}{}",
-                        project.name,
-                        project.kind.as_str(),
-                        if project.legacy {
-                            " · v1.8 (оригинал)"
-                        } else {
-                            ""
+                    let (open, export) = design::project_row(ui, &project);
+                    if open && self.dirty {
+                        self.status =
+                            "Сохрани изменения во вкладке «Код» перед сменой проекта.".into();
+                    } else if open {
+                        self.open_project(project.clone());
+                    }
+                    #[cfg(all(target_os = "android", feature = "native-html-build"))]
+                    if export {
+                        if let Some(app) = &self.android_app {
+                            let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+                                let export_dir = self.private_root.join("exports");
+                                std::fs::create_dir_all(&export_dir)?;
+                                let name = format!("{}-source.zip", project.id);
+                                let target = export_dir.join(&name);
+                                apkforge_core::zip_project::export_project_zip(
+                                    self.store.as_ref().ok_or("store missing")?,
+                                    &project.id,
+                                    &target,
+                                )?;
+                                android_share::export_file(
+                                    app,
+                                    &target,
+                                    &name,
+                                    "application/zip",
+                                    false,
+                                )?;
+                                Ok(())
+                            })();
+                            self.status = match result {
+                                Ok(()) => "ZIP проекта экспортирован в Downloads/APKForge".into(),
+                                Err(error) => format!("Не удалось экспортировать ZIP: {error}"),
+                            };
                         }
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(caption).clicked() {
-                            self.open_project(project.clone());
-                        }
-                        #[cfg(all(target_os = "android", feature = "native-html-build"))]
-                        if ui
-                            .button("ZIP")
-                            .on_hover_text("Экспортировать исходники проекта в Downloads")
-                            .clicked()
-                        {
-                            if let Some(app) = &self.android_app {
-                                let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-                                    let export_dir = self.private_root.join("exports");
-                                    std::fs::create_dir_all(&export_dir)?;
-                                    let name = format!("{}-source.zip", project.id);
-                                    let target = export_dir.join(&name);
-                                    apkforge_core::zip_project::export_project_zip(
-                                        self.store.as_ref().ok_or("store missing")?,
-                                        &project.id,
-                                        &target,
-                                    )?;
-                                    android_share::export_file(
-                                        app,
-                                        &target,
-                                        &name,
-                                        "application/zip",
-                                        false,
-                                    )?;
-                                    Ok(())
-                                })();
-                                self.status = match result {
-                                    Ok(()) => {
-                                        "ZIP проекта экспортирован в Downloads/APKForge".into()
-                                    }
-                                    Err(error) => format!("Не удалось экспортировать ZIP: {error}"),
-                                };
+                    }
+                    if project.legacy
+                        && ui.button("Создать Rust-копию для редактирования").clicked()
+                    {
+                        let imported = self
+                            .store
+                            .as_ref()
+                            .expect("store exists")
+                            .import_legacy_project(&project.id);
+                        match imported {
+                            Ok(copy) => {
+                                self.open_project(copy);
+                                self.status = "Скопировано без изменения исходного проекта.".into();
                             }
+                            Err(e) => self.status = format!("Не удалось импортировать: {e}"),
                         }
-                        if project.legacy
-                            && ui.button("Создать Rust-копию для редактирования").clicked()
-                        {
-                            let imported = self
-                                .store
-                                .as_ref()
-                                .expect("store exists")
-                                .import_legacy_project(&project.id);
-                            match imported {
-                                Ok(copy) => {
-                                    self.open_project(copy);
-                                    self.status =
-                                        "Скопировано без изменения исходного проекта.".into();
-                                }
-                                Err(e) => self.status = format!("Не удалось импортировать: {e}"),
-                            }
-                        }
-                    });
+                    }
                 }
             }
             Some(Err(error)) => {
@@ -391,19 +422,45 @@ impl ForgeApp {
                 ui.colored_label(egui::Color32::LIGHT_RED, "Хранилище недоступно");
             }
         }
+        ui.add_space(4.);
+        ui.collapsing("Как импортировать ZIP", |ui| {
+            design::hint(ui,"В файловом менеджере выдели ZIP и выбери «Поделиться» → APKForge Preview. В корне архива должен быть index.html или Cargo.toml.");
+        });
     }
 
     fn render_editor(&mut self, ui: &mut egui::Ui) {
         let Some(project) = &self.project else {
-            ui.label("Сначала выбери проект на вкладке «Проекты».");
+            ui.heading("Редактор");
+            design::hint(ui, "Открой проект, чтобы изменить его файлы.");
+            if design::action(ui, "К проектам", true).clicked() {
+                self.tab = Tab::Projects;
+            }
             return;
         };
         let id = project.id.clone();
         let kind = project.kind;
-        ui.heading(&project.name);
-        if kind == ProjectKind::Html {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Предпросмотр HTML в браузере").clicked() {
+        let read_only = project.legacy;
+        #[cfg(feature = "qwen-agent")]
+        let read_only = read_only || self.qwen_busy;
+        if ui.available_height() > 360. {
+            ui.heading(&project.name);
+        }
+        if read_only {
+            design::hint(ui, "Только чтение");
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !read_only,
+                    egui::Button::new(egui::RichText::new("Сохранить").color(design::BG))
+                        .fill(design::ORANGE),
+                )
+                .clicked()
+            {
+                self.save_file();
+            }
+            if kind == ProjectKind::Html {
+                if ui.button("Просмотр").clicked() {
                     if self.dirty {
                         self.status = "Сохрани текущие изменения перед предпросмотром".into();
                     } else if let Some(store) = &self.store {
@@ -434,98 +491,106 @@ impl ForgeApp {
                         }
                     }
                 }
-                if self.preview.is_some() && ui.button("Остановить предпросмотр").clicked()
-                {
+                if self.preview.is_some() && ui.button("Стоп").clicked() {
                     self.preview = None;
                     self.status = "Предпросмотр закрыт".into();
                 }
-            });
-        }
-        #[cfg(feature = "qwen-agent")]
-        let read_only = project.legacy || self.qwen_busy;
-        #[cfg(not(feature = "qwen-agent"))]
-        let read_only = project.legacy;
-        if read_only {
-            ui.colored_label(
-                egui::Color32::YELLOW,
-                "Исторический проект APKForge v1.8.0: просмотр без изменения исходных данных.",
-            );
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Файл:");
-            ui.add(egui::TextEdit::singleline(&mut self.editor_path).desired_width(180.0));
-            if ui.button("Открыть").clicked() {
-                self.load_file();
-            }
-            if ui
-                .add_enabled(!read_only, egui::Button::new("Сохранить"))
-                .clicked()
-            {
-                self.save_file();
             }
         });
-        if !read_only {
+        ui.collapsing("Файлы и настройки", |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Переименовать проект:");
-                ui.add(egui::TextEdit::singleline(&mut self.rename_name));
-                if ui.button("Изменить название").clicked() {
-                    if let (Some(store), Some(project)) = (&self.store, &mut self.project) {
-                        match store.rename_native(&project.id, &self.rename_name) {
-                            Ok(()) => {
-                                project.name = self.rename_name.trim().into();
-                                self.status = "Название сохранено".into();
-                            }
-                            Err(e) => self.status = format!("Ошибка: {e}"),
-                        }
+                ui.add(egui::TextEdit::singleline(&mut self.editor_path).desired_width(153.));
+                if ui.button("Открыть").clicked() {
+                    if self.dirty {
+                        self.status = "Сначала сохрани файл.".into();
+                    } else {
+                        self.load_file();
                     }
                 }
             });
-        }
-        let files = self.project.as_ref().and_then(|project| {
-            self.store
-                .as_ref()
-                .map(|store| store.project_files(&project.id))
-        });
-        if let Some(files) = files {
-            ui.collapsing("Файлы проекта", |ui| {
-                match files {
-                    Ok(files) => {
-                        for file in files {
-                            let caption = format!("{}  ({} байт)", file.path, file.bytes);
-                            if ui
-                                .selectable_label(self.editor_path == file.path, caption)
-                                .clicked()
-                            {
-                                // Never throw away unsaved edits silently.
-                                if self.dirty {
-                                    self.status = "Сначала сохрани изменения текущего файла".into();
-                                } else {
-                                    self.editor_path = file.path;
-                                    self.load_file();
+            if !read_only {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Переименовать проект:");
+                    ui.add(egui::TextEdit::singleline(&mut self.rename_name));
+                    if ui.button("Изменить название").clicked() {
+                        if let (Some(store), Some(project)) = (&self.store, &mut self.project) {
+                            match store.rename_native(&project.id, &self.rename_name) {
+                                Ok(()) => {
+                                    project.name = self.rename_name.trim().into();
+                                    self.status = "Название сохранено".into();
+                                }
+                                Err(e) => self.status = format!("Ошибка: {e}"),
+                            }
+                        }
+                    }
+                });
+            }
+            let files = self.project.as_ref().and_then(|project| {
+                self.store
+                    .as_ref()
+                    .map(|store| store.project_files(&project.id))
+            });
+            if let Some(files) = files {
+                ui.collapsing("Файлы проекта", |ui| {
+                    match files {
+                        Ok(files) => {
+                            for file in files {
+                                let caption = format!("{}  ({} байт)", file.path, file.bytes);
+                                if ui
+                                    .selectable_label(self.editor_path == file.path, caption)
+                                    .clicked()
+                                {
+                                    // Never throw away unsaved edits silently.
+                                    if self.dirty {
+                                        self.status =
+                                            "Сначала сохрани изменения текущего файла".into();
+                                    } else {
+                                        self.editor_path = file.path;
+                                        self.load_file();
+                                    }
                                 }
                             }
                         }
+                        Err(e) => {
+                            ui.colored_label(
+                                egui::Color32::LIGHT_RED,
+                                format!("Не удалось получить список: {e}"),
+                            );
+                        }
                     }
-                    Err(e) => {
-                        ui.colored_label(
-                            egui::Color32::LIGHT_RED,
-                            format!("Не удалось получить список: {e}"),
-                        );
-                    }
-                }
-            });
-        }
-        if self.dirty {
-            ui.colored_label(egui::Color32::YELLOW, "● Несохранённые изменения");
-        }
-        ui.separator();
-        let size = ui.available_size();
+                });
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(&self.editor_path)
+                    .monospace()
+                    .color(design::ORANGE),
+            );
+            if self.dirty {
+                ui.small("Изменён");
+            } else {
+                ui.small(format!("Строк: {}", self.editor_text.lines().count()));
+            }
+        });
+        let size = egui::vec2(
+            ui.available_width(),
+            (ui.available_height() - 44.).max(180.),
+        );
+        let html = self.editor_path.ends_with(".html");
+        let mut highlight = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+            design::highlight(ui, text.as_str(), width, html)
+        };
         let response = ui
             .add_enabled_ui(!read_only, |ui| {
                 ui.add_sized(
                     size,
                     egui::TextEdit::multiline(&mut self.editor_text)
+                        .id(egui::Id::unique(("project-source", &id, &self.editor_path)))
                         .code_editor()
+                        .lock_focus(false)
+                        .margin(12)
+                        .layouter(&mut highlight)
                         .desired_width(f32::INFINITY),
                 )
             })
@@ -582,7 +647,7 @@ impl ForgeApp {
         match result {
             Ok(()) => {
                 self.generated_apk = Some(signed.clone());
-                self.status = format!("Подписанный APK создан: {}", signed.display());
+                self.status = "APK подписан и готов к экспорту.".into();
             }
             Err(error) => self.status = format!("Сборка APK не удалась: {error}"),
         }
@@ -628,7 +693,7 @@ impl ForgeApp {
     }
 
     fn render_build(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Локальная сборка APK");
+        ui.heading("Сборка APK");
         let Some(project) = self.project.as_ref() else {
             ui.label("Сначала выбери или создай проект.");
             if ui.button("Открыть проекты").clicked() {
@@ -636,10 +701,18 @@ impl ForgeApp {
             }
             return;
         };
-        ui.strong(&project.name);
-        ui.label(match project.kind {
-            ProjectKind::Html => "Проверка index.html и локальных ресурсов без запуска JavaScript.",
-            ProjectKind::Rust => "Проверка Cargo.toml и пути к библиотеке без компиляции.",
+        design::card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            design::section(ui, &project.name);
+            design::hint(
+                ui,
+                match project.kind {
+                    ProjectKind::Html => {
+                        "Проверка index.html и локальных ресурсов без запуска JavaScript."
+                    }
+                    ProjectKind::Rust => "Проверка Cargo.toml и пути к библиотеке без компиляции.",
+                },
+            );
         });
         if self.dirty {
             ui.colored_label(
@@ -648,7 +721,7 @@ impl ForgeApp {
             );
             return;
         }
-        if ui.button("Проверить проект").clicked() {
+        if design::action(ui, "Проверить проект", false).clicked() {
             self.report = None;
             if let Some(store) = &self.store {
                 match store.check_project(&project.id) {
@@ -684,7 +757,7 @@ impl ForgeApp {
             let kind = self.project.as_ref().map(|p| p.kind);
             if kind == Some(ProjectKind::Html) {
                 ui.label("HTML-приложение откроется в системном WebView.");
-                if ui.button("Собрать и подписать HTML APK").clicked() {
+                if design::action(ui, "Собрать и подписать APK", true).clicked() {
                     self.build_html_apk();
                 }
             }
@@ -720,10 +793,19 @@ impl ForgeApp {
                 }
             }
             if let Some(path) = &self.generated_apk {
-                ui.label(format!("APK сохранён: {}", path.display()));
+                design::card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.colored_label(design::GREEN, "APK готов");
+                    if let Ok(metadata) = path.metadata() {
+                        ui.small(format!(
+                            "Подписан  ·  {:.1} КБ",
+                            metadata.len() as f64 / 1024.
+                        ));
+                    }
+                });
                 #[cfg(target_os = "android")]
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Экспорт в Downloads").clicked() {
+                    if ui.button("В загрузки").clicked() {
                         if let Some(app) = &self.android_app {
                             let output = android_share::export_signed_apk(
                                 app,
@@ -742,8 +824,7 @@ impl ForgeApp {
                             };
                         }
                     }
-                    if ui.button("Экспорт и системная установка").clicked()
-                    {
+                    if ui.button("Установить APK").clicked() {
                         if let Some(app) = &self.android_app {
                             let output = android_share::export_signed_apk(
                                 app,
@@ -778,7 +859,7 @@ impl ForgeApp {
         );
         ui.separator();
         ui.label(
-            "Экспорт в MediaStore доступен на Android 10+. Установку подтверждает система Android.",
+            "Сохранение в «Загрузки» доступно с Android 10. Установку нужно подтвердить в системе.",
         );
     }
 
@@ -850,7 +931,8 @@ impl ForgeApp {
     }
 
     fn render_linux(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Локальный Debian ARM64 и PRoot");
+        ui.heading("Linux");
+        design::hint(ui, "Debian ARM64  /  PRoot");
         let files = self.private_files_path();
         let root = files.join("arm64-linux/rootfs");
         let ready = root.join(".apkforge-ready").is_file() && root.join("bin/bash").exists();
@@ -864,55 +946,27 @@ impl ForgeApp {
                 .is_file();
         let ndk = root.join("opt/android/ndk/source.properties").is_file();
         let gradle = root.join("opt/gradle/gradle-8.14.3/bin/gradle").is_file();
-        ui.label(format!(
-            "Debian ARM64: {}",
-            if ready {
-                "Установлен"
-            } else {
-                "Не установлен"
+        design::card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            for (name, found) in [
+                ("Debian ARM64", ready),
+                ("Rust / Cargo", has_rust),
+                ("JDK", has_java),
+                ("Android SDK", sdk),
+                ("Android NDK", ndk),
+                ("Gradle 8.14.3", gradle),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.colored_label(
+                            if found { design::GREEN } else { design::MUTED },
+                            if found { "Готово" } else { "Нет" },
+                        );
+                    });
+                });
             }
-        ));
-        ui.label(format!(
-            "Rust/Cargo: {}",
-            if has_rust {
-                "Найден"
-            } else {
-                "Не найден"
-            }
-        ));
-        ui.label(format!(
-            "JDK: {}",
-            if has_java {
-                "Найден"
-            } else {
-                "Не найден"
-            }
-        ));
-        ui.label(format!(
-            "Android SDK: {}",
-            if sdk {
-                "Установлен"
-            } else {
-                "Не установлен"
-            }
-        ));
-        ui.label(format!(
-            "Android NDK: {}",
-            if ndk {
-                "Установлен"
-            } else {
-                "Не установлен"
-            }
-        ));
-        ui.label(format!(
-            "Gradle 8.14.3: {}",
-            if gradle {
-                "Установлен"
-            } else {
-                "Не установлен"
-            }
-        ));
-        ui.label("Распаковка Debian и подготовка PRoot перенесены в apkforge-runtime на Rust.");
+        });
         ui.label("Debian импортируется через Android «Поделиться» → APKForge (tar.gz с правильным SHA-256).");
         ui.small("PTY и компиляторы запускаются в Debian через PRoot от UID APKForge; это не отдельная изоляция.");
         #[cfg(target_os = "android")]
@@ -1156,10 +1210,14 @@ impl ForgeApp {
             return;
         };
         if !project.legacy {
-            ui.label("Снимки нативных проектов. Восстановление создаёт новую копию — оригинал не изменяется.");
+            design::section(ui, &project.name);
+            design::hint(
+                ui,
+                "При восстановлении снимка создаётся отдельная копия проекта.",
+            );
             let project_id = project.id.clone();
             let snapshots = store.native_snapshots(&project_id);
-            if ui.button("Создать снимок текущего проекта").clicked() {
+            if design::action(ui, "Создать снимок", true).clicked() {
                 if self.dirty {
                     self.status =
                         "Сначала сохрани изменения редактора, затем создай снимок.".into();
@@ -1509,8 +1567,8 @@ impl ForgeApp {
 
     fn render_agents(&mut self, ui: &mut egui::Ui) {
         ui.heading("Агенты");
-        ui.strong("Локальный Codex / Qwen Code в Debian ARM64");
-        ui.small("Вход через подписку — штатный OAuth в официальном CLI. APKForge не получает и не копирует OAuth-токены.");
+        design::section(ui, "Codex и Qwen Code");
+        design::hint(ui, "Вход через официальный CLI в Debian ARM64.");
         ui.small("Агенты работают в PRoot под UID APKForge, поэтому могут изменять локальные файлы. Перед запуском создаётся снимок проекта.");
         #[cfg(target_os = "android")]
         {
@@ -1637,7 +1695,7 @@ impl eframe::App for ForgeApp {
                             if active {
                                 self.generated_apk = Some(path.clone());
                             }
-                            self.status = format!("Rust APK готов: {}", path.display());
+                            self.status = "Rust APK готов к экспорту.".into();
                         }
                         Err(err) => self.status = format!("Сборка Rust APK: {err}"),
                     }
@@ -1669,48 +1727,75 @@ impl eframe::App for ForgeApp {
             if let Some((_, pixels)) = self.window_insets {
                 let [left, top, right, bottom] = pixels.map(|px| px as f32 / scale);
                 bounds.min += egui::vec2(left, top);
-                bounds.max -= egui::vec2(right, bottom);
+                let now = ui.ctx().input(|i| i.time);
+                if ui.memory(|m| m.focused().is_some()) || self.ime.0 > 0 {
+                    if now >= self.ime.1 {
+                        self.ime.0 = self
+                            .android_app
+                            .as_ref()
+                            .and_then(|app| android_insets::keyboard(app).ok())
+                            .unwrap_or(0);
+                        self.ime.1 = now + 0.15;
+                    }
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(160));
+                }
+                let keyboard = self.ime.0 as f32 / scale;
+                bounds.max -= egui::vec2(right, bottom.max(keyboard.min((size.y - 180.).max(0.))));
             }
-            let bounds = bounds.shrink(8.0);
+
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
             child.shrink_clip_rect(bounds);
             child
         };
         #[cfg(target_os = "android")]
         let ui = &mut content;
-        ui.style_mut().visuals = egui::Visuals::dark();
-        ui.spacing_mut().interact_size.y = 34.0;
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("APKForge");
-            ui.small(concat!("Preview · ", env!("CARGO_PKG_VERSION")));
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (tab, title) in [
-                (Tab::Projects, "Проекты"),
-                (Tab::Editor, "Редактор"),
-                (Tab::History, "История"),
-                (Tab::Build, "Сборка"),
-                (Tab::Agents, "Агенты"),
-                (Tab::Linux, "Linux"),
-            ] {
-                if ui.selectable_label(self.tab == tab, title).clicked() {
-                    self.tab = tab;
-                }
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-            Tab::Projects => self.render_projects(ui),
-            Tab::Editor => self.render_editor(ui),
-            Tab::History => self.render_history(ui),
-            Tab::Build => self.render_build(ui),
-            Tab::Agents => self.render_agents(ui),
-            Tab::Linux => self.render_linux(ui),
-        });
-        ui.separator();
-        ui.small(&self.status);
+        design::style(ui);
+        let rect = ui.available_rect_before_wrap();
+        ui.painter()
+            .rect_filled(ui.ctx().viewport_rect(), 0, design::BG);
+        let compact = rect.height() < 450.;
+        let top = if compact { 0. } else { 56. };
+        let bottom = if compact { 55. } else { 65. };
+        if !compact {
+            design::header(
+                ui,
+                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), top)),
+            );
+        }
+        let mut nav = rect;
+        nav.min.y = rect.bottom() - bottom;
+        let mut main = rect.shrink2(egui::vec2(15., 0.));
+        main.min.y += top + 5.;
+        main.max.y = nav.top() - 5.;
+        if main.height() > 0. {
+            let mut body = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(main)
+                    .id_salt(("screen", self.tab as u8)),
+            );
+            body.shrink_clip_rect(main);
+            egui::ScrollArea::vertical()
+                .id_salt("page")
+                .auto_shrink([false, false])
+                .show(&mut body, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    match self.tab {
+                        Tab::Projects => self.render_projects(ui),
+                        Tab::Editor => self.render_editor(ui),
+                        Tab::History => self.render_history(ui),
+                        Tab::Build => self.render_build(ui),
+                        Tab::Agents => self.render_agents(ui),
+                        Tab::Linux => self.render_linux(ui),
+                    }
+                    if !self.status.is_empty() {
+                        ui.add_space(4.);
+                        design::hint(ui, &self.status);
+                    }
+                    ui.add_space(12.);
+                });
+        }
+        design::navigation(ui, nav, &mut self.tab);
     }
 }
 
@@ -1744,7 +1829,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     if let Err(error) = eframe::run_native(
         "APKForge Native",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            design::fonts(&cc.egui_ctx);
             #[allow(unused_mut)]
             let mut app = ForgeApp::new(root.clone());
             app.android_app = Some(activity.clone());
