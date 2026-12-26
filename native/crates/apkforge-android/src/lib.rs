@@ -19,6 +19,34 @@ mod android_proot;
 ))]
 mod android_share;
 mod design;
+#[cfg(all(
+    target_os = "android",
+    feature = "native-html-build",
+    feature = "qwen-agent"
+))]
+mod publisher;
+
+#[cfg(feature = "native-html-build")]
+fn reserve_version(root: &std::path::Path, id: &str) -> std::io::Result<u32> {
+    let dir = root.join("build-versions");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(id);
+    let previous = match std::fs::read_to_string(&path) {
+        Ok(s) => s
+            .parse::<u32>()
+            .map_err(|_| std::io::Error::other("Неверный счётчик версии"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 1,
+        Err(e) => return Err(e),
+    };
+    let next = previous
+        .checked_add(1)
+        .filter(|n| *n <= 2100000000)
+        .ok_or_else(|| std::io::Error::other("Исчерпаны номера версий"))?;
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, next.to_string())?;
+    std::fs::rename(temp, path)?;
+    Ok(next)
+}
 
 use apkforge_core::{ProjectInfo, ProjectKind, ProjectStore};
 use eframe::egui;
@@ -81,11 +109,12 @@ fn build_native_worker(
         }
         cfg.compile_native_activity(&stage)?;
         let unsigned = stage.join("unsigned.apk");
-        apkforge_packager::build_unsigned_native(
+        apkforge_packager::build_native_version(
             &store,
             project_id,
             stage.join("libforge_project.so"),
             &unsigned,
+            reserve_version(root, project_id)?,
         )?;
         let signed_stage = stage.join("signed.apk");
         apkforge_packager::sign_project_apk(
@@ -103,6 +132,12 @@ fn build_native_worker(
 }
 
 pub struct ForgeApp {
+    #[cfg(all(
+        target_os = "android",
+        feature = "native-html-build",
+        feature = "qwen-agent"
+    ))]
+    publisher: publisher::Publisher,
     store: Option<ProjectStore>,
     tab: Tab,
     project: Option<ProjectInfo>,
@@ -160,6 +195,12 @@ impl ForgeApp {
             Err(error) => (None, format!("Невозможно открыть рабочую папку: {error}")),
         };
         Self {
+            #[cfg(all(
+                target_os = "android",
+                feature = "native-html-build",
+                feature = "qwen-agent"
+            ))]
+            publisher: Default::default(),
             store,
             tab: Tab::Projects,
             project: None,
@@ -235,6 +276,12 @@ impl ForgeApp {
 
     fn open_project(&mut self, project: ProjectInfo) {
         self.report = None;
+        #[cfg(all(
+            target_os = "android",
+            feature = "native-html-build",
+            feature = "qwen-agent"
+        ))]
+        self.publisher.leave();
         self.preview = None; // revoke token for prior project immediately
         #[cfg(feature = "native-html-build")]
         {
@@ -596,6 +643,12 @@ impl ForgeApp {
             })
             .inner;
         if response.changed() {
+            #[cfg(all(
+                target_os = "android",
+                feature = "native-html-build",
+                feature = "qwen-agent"
+            ))]
+            self.publisher.leave();
             self.dirty = true;
             self.report = None;
             #[cfg(feature = "native-html-build")]
@@ -628,13 +681,14 @@ impl ForgeApp {
         let signed = output_dir.join(format!("{}.apk", project.id));
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             std::fs::create_dir_all(&output_dir)?;
-            apkforge_packager::build_unsigned_html_from_bytes(
+            apkforge_packager::build_html_version(
                 store,
                 &project.id,
                 include_bytes!("../assets/html-runtime.apk"),
                 &unsigned,
                 &package_id,
                 &project.name,
+                reserve_version(&self.private_root, &project.id)?,
             )?;
             apkforge_packager::sign_project_apk(
                 &unsigned,
@@ -693,6 +747,17 @@ impl ForgeApp {
     }
 
     fn render_build(&mut self, ui: &mut egui::Ui) {
+        #[cfg(all(
+            target_os = "android",
+            feature = "native-html-build",
+            feature = "qwen-agent"
+        ))]
+        if self.publisher.open {
+            if let Some(app) = &self.android_app {
+                self.publisher.render(ui, app, &self.private_root);
+            }
+            return;
+        }
         ui.heading("Сборка APK");
         let Some(project) = self.project.as_ref() else {
             ui.label("Сначала выбери или создай проект.");
@@ -846,6 +911,13 @@ impl ForgeApp {
                         }
                     }
                 });
+                #[cfg(all(target_os = "android", feature = "qwen-agent"))]
+                if design::action(ui, "Опубликовать на GitHub", false).clicked() {
+                    if let Some(project) = self.project.as_ref() {
+                        self.publisher
+                            .start(&self.private_root, &project.id, &project.name, path);
+                    }
+                }
                 #[cfg(not(target_os = "android"))]
                 ui.colored_label(
                     egui::Color32::YELLOW,

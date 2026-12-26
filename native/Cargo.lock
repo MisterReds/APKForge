@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "apkforge-android"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "android_logger",
  "apkforge-agent",

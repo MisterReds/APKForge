@@ -50,6 +50,26 @@ pub fn build_unsigned_html_from_bytes(
     package_id: &str,
     label: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    build_html_version(
+        store,
+        project_id,
+        template_bytes,
+        output_path,
+        package_id,
+        label,
+        1,
+    )
+}
+pub fn build_html_version(
+    store: &ProjectStore,
+    project_id: &str,
+    template_bytes: &[u8],
+    output_path: impl AsRef<Path>,
+    package_id: &str,
+    label: &str,
+    code: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    apk::VersionCode::try_new(code).map_err(|_| "Invalid version")?;
     if template_bytes.len() as u64 > MAX_TEMPLATE_BYTES {
         return Err("HTML runtime template exceeds size limit".into());
     }
@@ -76,7 +96,7 @@ pub fn build_unsigned_html_from_bytes(
         r#"
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
   package="{package_id}"
-  android:versionCode="1" android:versionName="1.0">
+  android:versionCode="{code}" android:versionName="1.0.{code}">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="{label_escaped}">
@@ -141,6 +161,15 @@ pub fn build_unsigned_native(
     library: impl AsRef<Path>,
     output: impl AsRef<Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    build_native_version(store, project_id, library, output, 1)
+}
+pub fn build_native_version(
+    store: &ProjectStore,
+    project_id: &str,
+    library: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    code: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
     let project = store.get(project_id)?;
     if project.kind != ProjectKind::Rust {
         return Err("NativeActivity output requires a Rust project".into());
@@ -160,7 +189,10 @@ pub fn build_unsigned_native(
         .label(project.name)
         .min_sdk(apk::ApiLevel::O)
         .target_sdk(apk::ApiLevel::VANILLA_ICE_CREAM)
-        .version(apk::VersionCode::ONE, "1.0");
+        .version(
+            apk::VersionCode::try_new(code).map_err(|_| "Invalid version")?,
+            &format!("1.0.{code}"),
+        );
     let bytes = fs::read(library)?;
     let elf = goblin::elf::Elf::parse(&bytes)?;
     let entry = elf.dynsyms.iter().any(|symbol| {

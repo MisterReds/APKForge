@@ -367,3 +367,4 @@ mod tests {
         assert_eq!(s.read_text(&copy.id, "index.html").unwrap(), before);
     }
 }
+pub mod github;

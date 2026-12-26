@@ -8,6 +8,15 @@ pub fn open_browser(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
     if !url.starts_with("http://127.0.0.1:") || !url.contains("/t/") || url.len() > 150 {
         return Err("Only APKForge localhost preview URLs are allowed".into());
     }
+    launch(app, url)
+}
+pub fn open_github(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
+    if !url.starts_with("https://github.com/") {
+        return Err("Invalid GitHub URL".into());
+    }
+    launch(app, url)
+}
+fn launch(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let raw = app.activity_as_ptr() as jni::sys::jobject;
     vm.attach_current_thread(|env| -> Result<(), Box<dyn Error>> {
