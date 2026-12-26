@@ -45,3 +45,6 @@ fn launch(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
+pub fn open_device(app: &AndroidApp) -> Result<(), Box<dyn Error>> {
+    launch(app, "https://auth.openai.com/codex/device")
+}

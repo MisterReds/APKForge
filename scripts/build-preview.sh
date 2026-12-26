@@ -42,9 +42,11 @@ PY
 "$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$app/release-assets" -o "$stage/unsigned.apk" "$stage/drawable_icon.xml.flat"
 mkdir -p "$stage/lib/arm64-v8a" "$root/dist"
 cp "$app"/runtime-libs/arm64-v8a/*.so "$stage/lib/arm64-v8a/"
+python3 "$root/scripts/codex-android.py" "$stage"
+python3 "$root/scripts/android-libnames.py" "$stage/lib/arm64-v8a"
 cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_android.so" "$stage/lib/arm64-v8a/"
 cd "$stage"
-zip -q unsigned.apk lib/arm64-v8a/*.so
+zip -q -1 unsigned.apk lib/arm64-v8a/*.so
 "$tools/zipalign" -f 4 unsigned.apk aligned.apk
 "$tools/aapt" dump badging aligned.apk >badging
 grep -F "package: name='org.apkforge.mobile.preview' " badging

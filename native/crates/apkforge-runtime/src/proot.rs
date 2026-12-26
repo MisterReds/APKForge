@@ -36,6 +36,23 @@ impl PRootConfig {
         if !self.rootfs.join(".apkforge-ready").is_file() {
             return Err(invalid("Debian rootfs is not installed"));
         }
+        #[cfg(target_os = "android")]
+        {
+            // The emulator may translate the UI library, but PRoot needs a
+            // native ARM64 kernel ABI to trace the guest's system calls.
+            use std::io::Read;
+            let mut header = [0u8; 20];
+            if let Ok(mut f) = fs::File::open("/system/bin/sh")
+                && f.read_exact(&mut header).is_ok()
+                && header.starts_with(b"\x7fELF")
+                && matches!(u16::from_le_bytes([header[18], header[19]]), 3 | 62)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "Debian ARM64 требует ARM64-устройство. На x86 доступен терминал Android.",
+                ));
+            }
+        }
         for file in [&self.proot_executable, &self.loader_library] {
             let meta = fs::symlink_metadata(file)?;
             if !meta.is_file() || meta.file_type().is_symlink() {
@@ -118,23 +135,35 @@ impl PRootConfig {
         Ok(command)
     }
 
-    /// Check a fixed guest program. On failure, use a launcher-only control
-    /// to identify cases where the APK binary works but its guest does not.
+    /// Probe an actual guest command, including a deadline for process creation.
     pub fn probe_guest_execution(&self) -> io::Result<()> {
-        use crate::toolchain::bounded_run;
         use std::time::Duration;
-        let timeout = Duration::from_secs(8);
-        let Err(guest) = bounded_run(self.prepare(["/usr/bin/true"], None)?, timeout) else {
-            return Ok(());
-        };
-        let control = match bounded_run(self.prepare(["--version"], None)?, timeout) {
-            Ok(_) => "PRoot из APK запустился".to_string(),
-            Err(e) => format!("не запустился даже PRoot из APK: {e}"),
-        };
-        Err(io::Error::new(
-            guest.kind(),
-            format!("Debian-программа не выполнилась ({control}): {guest}"),
-        ))
+        let command = self.prepare(["/usr/bin/true"], None)?;
+        let control = self.prepare(["--version"], None)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result =
+                crate::toolchain::bounded_run(command, Duration::from_secs(8)).map_err(|guest| {
+                    let diagnostic =
+                        match crate::toolchain::bounded_run(control, Duration::from_secs(2)) {
+                            Ok(_) => "PRoot из APK запустился".to_string(),
+                            Err(e) => format!("Не запустился PRoot из APK: {e}"),
+                        };
+                    io::Error::new(
+                        guest.kind(),
+                        format!("{diagnostic}. Ошибка запуска Debian: {guest}"),
+                    )
+                });
+            let _ = tx.send(result);
+        });
+        rx.recv_timeout(Duration::from_secs(12))
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "PRoot не ответил за 12 секунд. Доступен терминал Android.",
+                )
+            })?
+            .map(|_| ())
     }
 
     /// Executes a strictly caller-approved command, without going through a

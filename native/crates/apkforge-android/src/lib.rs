@@ -19,6 +19,8 @@ mod android_proot;
 ))]
 mod android_share;
 mod design;
+#[cfg(target_os = "android")]
+mod local_cli;
 #[cfg(all(
     target_os = "android",
     feature = "native-html-build",
@@ -166,6 +168,7 @@ pub struct ForgeApp {
     linux_status: String,
     linux_result: Option<std::sync::mpsc::Receiver<String>>,
     terminal: Option<apkforge_runtime::TerminalSession>,
+    cli_mode: &'static str,
     terminal_screen: String,
     terminal_command: String,
     terminal_status: String,
@@ -229,6 +232,7 @@ impl ForgeApp {
             linux_status: "Не проверено".into(),
             linux_result: None,
             terminal: None,
+            cli_mode: "",
             terminal_screen: String::new(),
             terminal_command: String::new(),
             terminal_status: String::new(),
@@ -944,6 +948,9 @@ impl ForgeApp {
             .ok_or("Android Activity not initialized")?;
         let native = android_proot::native_libraries(app)
             .map_err(|e| format!("Не удалось определить nativeLibraryDir: {e}"))?;
+        if let Some(base) = files.parent() {
+            std::fs::create_dir_all(base.join("cache")).map_err(|e| e.to_string())?;
+        }
         Ok(apkforge_runtime::PRootConfig {
             rootfs: files.join("arm64-linux/rootfs"),
             proot_executable: native.join("libapkproot.so"),
@@ -987,8 +994,11 @@ impl ForgeApp {
             };
             let result = config.install_toolchain(task, report);
             let terminal = match result {
+                Ok(()) if task == apkforge_runtime::ToolchainTask::Debian => {
+                    "Debian установлен, проверка запуска пройдена.".into()
+                }
                 Ok(()) => format!(
-                    "Установка {} завершена; проверь версии в терминале.",
+                    "Установка {} завершена. Проверь версии в терминале.",
                     task.description()
                 ),
                 Err(error) => format!("Установка {} не завершена: {error}", task.description()),
@@ -1004,79 +1014,32 @@ impl ForgeApp {
 
     fn render_linux(&mut self, ui: &mut egui::Ui) {
         ui.heading("Linux");
-        design::hint(ui, "Debian ARM64  /  PRoot");
+        #[cfg(target_os = "android")]
+        if self.terminal.is_some() || !self.terminal_status.is_empty() {
+            if !matches!(self.cli_mode, "shell" | "debian" | "qwen" | "") {
+                if ui.button("Вернуться в Codex").clicked() {
+                    self.tab = Tab::Agents
+                }
+            } else {
+                self.console(ui);
+            }
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if design::action(ui, "Открыть терминал Android", false).clicked() {
+            self.begin_local("shell");
+            return;
+        }
+        ui.small(
+            "Команды Android выполняются с правами APKForge. Для Codex открой вкладку «Агенты».",
+        );
+        ui.separator();
+        design::section(ui, "Debian ARM64");
         let files = self.private_files_path();
         let root = files.join("arm64-linux/rootfs");
         let ready = root.join(".apkforge-ready").is_file() && root.join("bin/bash").exists();
-        let has_rust = std::fs::symlink_metadata(root.join("usr/bin/cargo")).is_ok();
-        let has_java = std::fs::symlink_metadata(root.join("usr/bin/javac")).is_ok();
-        let sdk = root
-            .join("opt/android/sdk/platforms/android-35/android.jar")
-            .is_file()
-            && root
-                .join("opt/android/sdk/build-tools/37.0.0/lib/d8.jar")
-                .is_file();
-        let ndk = root.join("opt/android/ndk/source.properties").is_file();
-        let gradle = root.join("opt/gradle/gradle-8.14.3/bin/gradle").is_file();
-        design::card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            for (name, found) in [
-                ("Debian ARM64", ready),
-                ("Rust / Cargo", has_rust),
-                ("JDK", has_java),
-                ("Android SDK", sdk),
-                ("Android NDK", ndk),
-                ("Gradle 8.14.3", gradle),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(name);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.colored_label(
-                            if found { design::GREEN } else { design::MUTED },
-                            if found { "Готово" } else { "Нет" },
-                        );
-                    });
-                });
-            }
-        });
-        ui.label("Debian импортируется через Android «Поделиться» → APKForge (tar.gz с правильным SHA-256).");
-        ui.small("PTY и компиляторы запускаются в Debian через PRoot от UID APKForge; это не отдельная изоляция.");
         #[cfg(target_os = "android")]
         {
-            let can_install = ready && self.toolchain_job.is_none() && self.terminal.is_none();
-            let mut requested = None;
-            ui.separator();
-            ui.strong("Установить локальные инструменты по требованию");
-            ui.small("Компиляторы занимают гигабайты на телефоне и требуют свободного места и интернета.");
-            ui.horizontal_wrapped(|ui| {
-                use apkforge_runtime::ToolchainTask;
-                for (task, name) in [
-                    (
-                        ToolchainTask::DebianCompilers,
-                        "1. Rust, JDK, Clang, Node.js",
-                    ),
-                    (ToolchainTask::AndroidSdk, "2. Android SDK"),
-                    (ToolchainTask::AndroidNdk, "3. Android NDK"),
-                    (ToolchainTask::ModernGradle, "4. Gradle 8.14.3"),
-                    (
-                        ToolchainTask::RustAndroidTarget,
-                        "5. Rust Android target + cargo-ndk",
-                    ),
-                    (ToolchainTask::Node22, "6. Node.js 22"),
-                    (ToolchainTask::CodexCli, "7. Codex CLI"),
-                    (ToolchainTask::QwenCli, "8. Qwen Code CLI"),
-                ] {
-                    if ui
-                        .add_enabled(can_install, egui::Button::new(name))
-                        .clicked()
-                    {
-                        requested = Some(task);
-                    }
-                }
-            });
-            if let Some(task) = requested {
-                self.start_toolchain_task(task);
-            }
             let mut finished = false;
             if let Some(events) = &self.toolchain_job {
                 for _ in 0..12 {
@@ -1107,6 +1070,95 @@ impl ForgeApp {
             if !self.toolchain_status.is_empty() {
                 ui.label(&self.toolchain_status);
             }
+
+            if self.toolchain_job.is_some() {
+                ui.spinner();
+                return;
+            }
+            if !ready {
+                design::hint(
+                    ui,
+                    "Загрузка 27 МБ, нужно 200 МБ свободного места. После проверки SHA-256 приложение распакует Debian и проверит запуск.",
+                );
+                if design::action(ui, "Скачать и установить Debian", true).clicked()
+                {
+                    self.start_toolchain_task(apkforge_runtime::ToolchainTask::Debian)
+                }
+                ui.small("Для Rust, JDK, SDK и Qwen сначала установи Debian. Можно также отправить проверенный архив через «Поделиться».");
+                return;
+            }
+        }
+        let has_rust = std::fs::symlink_metadata(root.join("usr/bin/cargo")).is_ok();
+        let has_java = std::fs::symlink_metadata(root.join("usr/bin/javac")).is_ok();
+        let sdk = root
+            .join("opt/android/sdk/platforms/android-35/android.jar")
+            .is_file()
+            && root
+                .join("opt/android/sdk/build-tools/37.0.0/lib/d8.jar")
+                .is_file();
+        let ndk = root.join("opt/android/ndk/source.properties").is_file();
+        let gradle = root.join("opt/gradle/gradle-8.14.3/bin/gradle").is_file();
+        design::card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            for (name, found) in [
+                ("Debian · файлы", ready),
+                ("Node 22", root.join("opt/node-v22/bin/node").is_file()),
+                ("Qwen CLI", root.join("opt/node-v22/bin/qwen").exists()),
+                ("Rust / Cargo", has_rust),
+                ("JDK", has_java),
+                ("Android SDK", sdk),
+                ("Android NDK", ndk),
+                ("Gradle 8.14.3", gradle),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.colored_label(
+                            if found { design::GREEN } else { design::MUTED },
+                            if found { "Готово" } else { "Нет" },
+                        );
+                    });
+                });
+            }
+        });
+
+        ui.small("PTY и компиляторы запускаются в Debian через PRoot от UID APKForge; это не отдельная изоляция.");
+        #[cfg(target_os = "android")]
+        {
+            let can_install = ready && self.toolchain_job.is_none() && self.terminal.is_none();
+            let mut requested = None;
+            ui.separator();
+            ui.strong("Установить локальные инструменты по требованию");
+            ui.small("Компиляторы занимают гигабайты на телефоне и требуют свободного места и интернета.");
+            ui.horizontal_wrapped(|ui| {
+                use apkforge_runtime::ToolchainTask;
+                for (task, name) in [
+                    (
+                        ToolchainTask::DebianCompilers,
+                        "1. Rust, JDK, Clang, Node.js",
+                    ),
+                    (ToolchainTask::AndroidSdk, "2. Android SDK"),
+                    (ToolchainTask::AndroidNdk, "3. Android NDK"),
+                    (ToolchainTask::ModernGradle, "4. Gradle 8.14.3"),
+                    (
+                        ToolchainTask::RustAndroidTarget,
+                        "5. Rust Android target + cargo-ndk",
+                    ),
+                    (ToolchainTask::Node22, "6. Node.js 22"),
+                    (ToolchainTask::CodexCli, "7. Codex для Debian (доп.)"),
+                    (ToolchainTask::QwenCli, "8. Qwen Code CLI"),
+                ] {
+                    if ui
+                        .add_enabled(can_install, egui::Button::new(name))
+                        .clicked()
+                    {
+                        requested = Some(task);
+                    }
+                }
+            });
+            if let Some(task) = requested {
+                self.start_toolchain_task(task);
+            }
         }
 
         #[cfg(target_os = "android")]
@@ -1131,64 +1183,12 @@ impl ForgeApp {
             match outcome {
                 Ok(session) => {
                     self.terminal = Some(session);
+                    self.cli_mode = "debian";
                     self.terminal_status = "PTY запущен, Debian ARM64".into();
                     self.terminal_screen.clear();
                 }
                 Err(e) => self.terminal_status = format!("Не удалось запустить PTY: {e}"),
             }
-        }
-        let mut stop_terminal = false;
-        if let Some(session) = &self.terminal {
-            for _ in 0..8 {
-                match session.try_event() {
-                    Some(apkforge_runtime::TerminalEvent::Screen(content)) => {
-                        self.terminal_screen = content;
-                    }
-                    Some(apkforge_runtime::TerminalEvent::Exited(code)) => {
-                        self.terminal_status = format!("Терминал завершился с кодом {code:?}");
-                        stop_terminal = true;
-                        break;
-                    }
-                    Some(apkforge_runtime::TerminalEvent::Error(error)) => {
-                        self.terminal_status = format!("PTY: {error}");
-                    }
-                    None => break,
-                }
-            }
-            egui::ScrollArea::vertical()
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(&self.terminal_screen).monospace());
-                });
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.terminal_command)
-                        .hint_text("Команда Debian (выполняется от UID APKForge)"),
-                );
-                if ui.button("Отправить").clicked() {
-                    let text = self.terminal_command.clone();
-                    match session.send_line(&text) {
-                        Ok(()) => self.terminal_command.clear(),
-                        Err(error) => self.terminal_status = format!("PTY: {error}"),
-                    }
-                }
-                if ui.button("Ctrl+C").clicked() {
-                    if let Err(error) = session.send_interrupt() {
-                        self.terminal_status = format!("PTY: {error}");
-                    }
-                }
-                if ui.button("Закрыть терминал").clicked() {
-                    stop_terminal = true;
-                }
-            });
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
-        if stop_terminal {
-            self.terminal = None;
-        }
-        if !self.terminal_status.is_empty() {
-            ui.small(&self.terminal_status);
         }
         #[cfg(target_os = "android")]
         if ui
@@ -1624,6 +1624,7 @@ impl ForgeApp {
         match result {
             Ok(pty) => {
                 self.preview = None;
+                self.cli_mode = "qwen";
                 self.terminal = Some(pty);
                 self.terminal_screen.clear();
                 self.terminal_status = format!(
@@ -1639,22 +1640,11 @@ impl ForgeApp {
 
     fn render_agents(&mut self, ui: &mut egui::Ui) {
         ui.heading("Агенты");
-        design::section(ui, "Codex и Qwen Code");
-        design::hint(ui, "Вход через официальный CLI в Debian ARM64.");
-        ui.small("Агенты работают в PRoot под UID APKForge, поэтому могут изменять локальные файлы. Перед запуском создаётся снимок проекта.");
         #[cfg(target_os = "android")]
         {
-            let mut requested = None;
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Запустить Codex CLI").clicked() {
-                    requested = Some("codex");
-                }
-                if ui.button("Запустить Qwen Code CLI").clicked() {
-                    requested = Some("qwen");
-                }
-            });
-            if let Some(provider) = requested {
-                self.launch_local_agent_cli(provider);
+            self.agent_controls(ui);
+            if self.terminal.is_some() || !self.terminal_status.is_empty() {
+                return;
             }
         }
         #[cfg(not(target_os = "android"))]
@@ -1664,7 +1654,7 @@ impl ForgeApp {
         self.render_qwen_agent(ui);
         #[cfg(not(feature = "qwen-agent"))]
         ui.label("Qwen Code Bridge отключён в этой сборке Rust.");
-        ui.label("ChatGPT/Codex OAuth пока не перенесён; доступный Qwen Bridge работает через официальный Qwen CLI на Linux-хосте.");
+
         let (Some(store), Some(project)) = (&self.store, &self.project) else {
             ui.label("Выбери проект, чтобы просмотреть историю переписок.");
             return;

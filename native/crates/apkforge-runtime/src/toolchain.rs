@@ -17,6 +17,64 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const DEBIAN_SHA: &str = "e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900";
+const DEBIAN_URL: &str = "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/c6456e3451089a15330de6fa33c75d47fa1ef247/bookworm/slim/oci/blobs/rootfs.tar.gz";
+fn download_debian(path: &Path, status: &mut impl FnMut(String)) -> io::Result<()> {
+    use std::io::Write;
+    const SIZE: usize = 28_154_115;
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_global(Some(Duration::from_secs(600)))
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut response = client
+        .get(DEBIAN_URL)
+        .call()
+        .map_err(|e| io::Error::other(format!("Не удалось скачать Debian с GitHub: {e}")))?;
+    if response.status().as_u16() != 200 {
+        return Err(invalid("Ответ GitHub не содержит архив"));
+    }
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let mut input = response.body_mut().as_reader();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut done = 0;
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        let prev = done * 100 / SIZE;
+        done += n;
+        if done > SIZE {
+            return Err(invalid("Слишком большой архив Debian"));
+        }
+        out.write_all(&buffer[..n])?;
+        if done * 100 / SIZE > prev {
+            status(format!("Загружаю Debian · {}%", done * 100 / SIZE))
+        }
+    }
+    if done != SIZE {
+        return Err(invalid("Загрузка прервана. Повтори установку."));
+    }
+    out.sync_all()
+}
+#[test]
+#[ignore = "downloads the pinned ARM64 image"]
+fn test_live_debian() {
+    let dir = std::env::temp_dir().join(format!("forge-debian-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let archive = dir.join("base.gz");
+    download_debian(&archive, &mut |_| {}).unwrap();
+    let report = super::install_pinned_rootfs(&archive, &dir, DEBIAN_SHA).unwrap();
+    assert!(report.files > 3000 && dir.join("rootfs/bin/bash").exists());
+    assert!(super::install_pinned_rootfs(&archive, &dir, DEBIAN_SHA).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 const SDK_URL: &str = "https://github.com/lzhiyong/termux-ndk/releases/download/android-sdk/android-sdk-aarch64.tar.xz";
 const SDK_SHA: &str = "8a23d2a10897ad74e34e10d7d2647ed450fad194d622b8b46e1ebd44557171ad";
 const NDK_URL: &str = "https://github.com/lzhiyong/termux-ndk/releases/download/android-ndk/android-ndk-r29-aarch64.tar.xz";
@@ -36,6 +94,7 @@ const NODE22_SHA: &str = "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolchainTask {
+    Debian,
     DebianCompilers,
     AndroidSdk,
     AndroidNdk,
@@ -48,6 +107,7 @@ pub enum ToolchainTask {
 impl ToolchainTask {
     pub fn description(self) -> &'static str {
         match self {
+            Self::Debian => "Debian ARM64",
             Self::DebianCompilers => "Rust/Cargo, Clang, JDK 17, Node.js, Gradle и Python",
             Self::AndroidSdk => "Android SDK для ARM64",
             Self::AndroidNdk => "Android NDK для ARM64",
@@ -60,6 +120,7 @@ impl ToolchainTask {
     }
     fn min_disk_mib(self) -> u64 {
         match self {
+            Self::Debian => 200,
             Self::DebianCompilers => 2048,
             Self::AndroidSdk => 2100,
             Self::AndroidNdk => 3000,
@@ -151,6 +212,8 @@ pub(crate) fn bounded_run(mut command: Command, timeout: Duration) -> io::Result
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
     let mut child = command.spawn()?;
     let log = Arc::new(Mutex::new(String::new()));
     let out = spawn_drain(
@@ -167,10 +230,12 @@ pub(crate) fn bounded_run(mut command: Command, timeout: Duration) -> io::Result
             break status;
         }
         if started.elapsed() > timeout {
+            // Kill this job's own group, including descendants holding output pipes.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
-            let _ = out.join();
-            let _ = err.join();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("command exceeded {} seconds", timeout.as_secs()),
@@ -178,8 +243,18 @@ pub(crate) fn bounded_run(mut command: Command, timeout: Duration) -> io::Result
         }
         thread::sleep(Duration::from_millis(160));
     };
-    let _ = out.join();
-    let _ = err.join();
+    for _ in 0..20 {
+        if out.is_finished() && err.is_finished() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    if out.is_finished() {
+        let _ = out.join();
+    }
+    if err.is_finished() {
+        let _ = err.join();
+    }
     let result = log.lock().unwrap_or_else(|p| p.into_inner()).clone();
     if !code.success() {
         return Err(io::Error::other(format!(
@@ -502,6 +577,27 @@ impl PRootConfig {
         fs::rename(lib, workspace.join("libforge_project.so"))
     }
 
+    fn bootstrap(&self, mut status: impl FnMut(String)) -> io::Result<()> {
+        require_free(&self.app_files_dir, 200)?;
+        fs::create_dir_all(&self.runtime_dir)?;
+        fs::create_dir_all(&self.cache_dir)?;
+        let path = self.runtime_dir.join("bookworm.tar.gz.part");
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        let result = (|| {
+            status("Загружаю Debian ARM64 с GitHub…".into());
+            download_debian(&path, &mut status)?;
+            status("Проверяю SHA-256 и распаковываю Debian…".into());
+            super::install_pinned_rootfs(&path, &self.runtime_dir, DEBIAN_SHA)?;
+            status("Debian распакован. Проверяю запуск программ…".into());
+            self.probe_guest_execution()
+                .map_err(|e| io::Error::other(format!("Файлы установлены. {e}")))
+        })();
+        let _ = fs::remove_file(&path);
+        result
+    }
+
     /// Install the chosen stage on-device. **Must run on an application
     /// worker thread, after explicit user confirmation.** Logs are bounded
     /// to prevent untrusted subprocess output consuming memory.
@@ -510,12 +606,16 @@ impl PRootConfig {
         task: ToolchainTask,
         mut status: impl FnMut(String),
     ) -> io::Result<()> {
+        if task == ToolchainTask::Debian {
+            return self.bootstrap(status);
+        }
         if !self.rootfs.join(".apkforge-ready").is_file() {
             return Err(invalid("install Debian ARM64 before toolchains"));
         }
         self.probe_guest_execution()?;
         require_free(&self.app_files_dir, task.min_disk_mib())?;
         match task {
+            ToolchainTask::Debian => unreachable!(),
             ToolchainTask::DebianCompilers => {
                 status("Обновляю Debian ARM64 репозитории...".into());
                 self.run_guest(
@@ -814,4 +914,14 @@ mod tests {
         assert!(!called);
         fs::remove_dir_all(home).unwrap();
     }
+}
+
+#[test]
+fn guest_deadline_includes_descendants_with_open_pipes() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "sleep 8 & wait"]);
+    let start = Instant::now();
+    let e = bounded_run(cmd, Duration::from_millis(120)).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+    assert!(start.elapsed() < Duration::from_secs(4));
 }

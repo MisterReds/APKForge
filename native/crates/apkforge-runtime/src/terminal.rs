@@ -108,13 +108,17 @@ impl TerminalSession {
     pub fn send_interrupt(&self) -> io::Result<()> {
         self.send_bytes(&[3])
     }
-    fn send_bytes(&self, data: &[u8]) -> io::Result<()> {
+    pub fn send_bytes(&self, data: &[u8]) -> io::Result<()> {
         self.input.send(data.to_vec()).map_err(|_| {
             io::Error::new(io::ErrorKind::BrokenPipe, "terminal session already exited")
         })
     }
     pub fn try_event(&self) -> Option<TerminalEvent> {
-        self.events.try_recv().ok()
+        match self.events.try_recv() {
+            Ok(e) => Some(e),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(TerminalEvent::Exited(None)),
+        }
     }
 }
 impl Drop for TerminalSession {
@@ -156,6 +160,10 @@ fn worker_loop(
         match master.read(&mut buffer) {
             Ok(n) if n > 0 => {
                 parser.process(&buffer[..n]);
+                if buffer[..n].windows(4).any(|v| v == b"\x1b[6n") {
+                    let (r, c) = parser.screen().cursor_position();
+                    let _ = master.write_all(format!("\x1b[{};{}R", r + 1, c + 1).as_bytes());
+                }
                 changed = true;
             }
             Ok(_) => {}
@@ -170,8 +178,7 @@ fn worker_loop(
             // The screen is bounded to 24 x 100 cells, even if a command
             // continuously produces unbounded output.
             let screen = parser.screen().contents();
-            let _ = events.try_send(TerminalEvent::Screen(screen));
-            changed = false;
+            changed = events.try_send(TerminalEvent::Screen(screen)).is_err();
             latest = Instant::now();
         }
         match child.try_wait() {
@@ -198,7 +205,7 @@ fn worker_loop(
             last_exit = status.code();
         }
     }
-    let _ = events.try_send(TerminalEvent::Exited(last_exit));
+    let _ = events.send(TerminalEvent::Exited(last_exit));
 }
 
 #[cfg(test)]

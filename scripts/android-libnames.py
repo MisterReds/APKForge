@@ -1,0 +1,22 @@
+"""Keep ELF layout intact and give bundled dependencies Android APK filenames."""
+import subprocess
+import sys
+from pathlib import Path
+
+root=Path(sys.argv[1])
+for name in ("libcodex.so","libcrypto4.so","libssl4.so"):
+    path=root/name
+    sections=subprocess.check_output(["readelf","-SW",path], text=True)
+    entry=next(s for s in sections.splitlines() if " .dynstr " in s)
+    offset,size=[int(n,16) for n in entry.split("STRTAB")[1].split()[1:3]]
+    with path.open("r+b") as f:
+        f.seek(offset)
+        table=f.read(size)
+        for old,new in [(b"/data/data/com.termux/files/usr/lib",b"$ORIGIN"),
+                        (b"libcrypto.so.4",b"libcrypto4.so"),(b"libssl.so.4",b"libssl4.so")]:
+            table=table.replace(old+b"\0",new.ljust(len(old),b"\0")+b"\0")
+        f.seek(offset)
+        f.write(table)
+    dynamic=subprocess.check_output(["readelf","-d",path], text=True)
+    if "[$ORIGIN]" not in dynamic or ".so.4]" in dynamic:
+        raise SystemExit("Unexpected Android library layout")

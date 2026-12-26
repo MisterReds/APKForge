@@ -22,3 +22,10 @@ python3 ci/check_release.py --strict
 При следующем выпуске увеличьте versionCode в манифесте и версию apkforge-android в Cargo.toml и Cargo.lock. Подписывайте тем же ключом Preview. Проверьте установку поверх предыдущей Preview с тестовым проектом.
 
 Для обновления HTML-шаблона используйте `python3 scripts/rebuild-html-runtime.py` с JDK 17 и теми же путями к Android SDK. Скрипт проверяет в DEX определения всех скомпилированных классов, включая WebActivity$1.
+
+
+### Android CLI в Preview 1.8.8
+
+При сборке нужны также Python 3.11+, curl, dpkg-deb и readelf. Скрипт scripts/codex-android.py принимает пакеты с SHA-256 из подписанного индекса Termux от 26.12.2026. При отсутствии в кэше файлы загружаются с packages.termux.dev. Для воспроизводимости сохраните исходные пакеты в APKFORGE_DEB_CACHE. Скрипт scripts/android-libnames.py адаптирует имена библиотек и RUNPATH в строковой таблице ELF для упаковки в nativeLibraryDir. Содержимое ARM64-архивов не добавляется в Git.
+
+Сертификаты в codex-ca.crt взяты из Termux ca-certificates 1:2026.12.03, SHA-256 архива 88f0589eed0543064cf74b3c327e5dfe17a83dd00081e285c778872fddce7540. Данные о лицензиях находятся в release-assets/licenses/codex. Для проверки Debian выполните в native команду `cargo test -p apkforge-runtime test_live_debian -- --ignored`.

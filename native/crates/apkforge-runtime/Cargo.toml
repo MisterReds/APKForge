@@ -12,3 +12,4 @@ tar = "=0.4.44"
 sha2 = "0.11"
 libc = "0.2"
 vt100 = "=0.18.1"
+ureq = { version = "=3.5.2", default-features = false, features=["rustls"] }
