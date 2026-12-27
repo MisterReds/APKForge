@@ -56,6 +56,24 @@ class PublicApkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unrelocated"):
             self.check_elf(ELF + " (RUNPATH) Library runpath: [/data/data/com.termux/files/usr/lib]")
 
+    def test_public_assets_exclude_test_installer_and_keys(self):
+        entries = sorted(verify.ASSETS)
+        verify.verify_entries(entries)
+        for name, why in (
+            ("assets/qa-download-debian", "QA asset"),
+            ("assets/qa-debian.gz", "QA asset"),
+            ("assets/probe.p12", "Signing material"),
+            ("assets/preview.pass", "Signing material"),
+            ("classes.dex", "host DEX"),
+            ("classes2.dex", "host DEX"),
+            ("assets/../secret", "Invalid APK path"),
+            (entries[0], "Duplicate"),
+        ):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, why):
+                verify.verify_entries([*entries, name])
+        with self.assertRaisesRegex(ValueError, "Missing compiler"):
+            verify.verify_entries(entries[1:])
+
     def test_native_zip_offset(self):
         name = "lib/arm64-v8a/libapp.so"
         for method, padded in [(ZIP_DEFLATED, False), (ZIP_STORED, True), (ZIP_STORED, False)]:

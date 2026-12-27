@@ -54,3 +54,36 @@ export APKFORGE_QWEN_ASSET="$PWD/dist/test-assets/qwen-code.tar.gz"
 Для обновления HTML-шаблона используйте `python3 scripts/rebuild-html-runtime.py` с JDK 17 и теми же путями к Android SDK. Сценарий проверяет в DEX определения скомпилированных классов, включая `WebActivity$1`.
 
 Перед новым выпуском увеличьте versionCode и versionName в манифесте и версию apkforge-android в Cargo.toml и Cargo.lock. Проверьте установку поверх предыдущей публичной версии с тестовым проектом и повторную установку созданного в ней APK с прежним ключом. [Отчёт для 2.0.1](../docs/release-2.0.1.md).
+
+## Отдельная проверка Debian на Android ARM64
+
+Сценарий `scripts/build-device-probe.sh` создаёт внутренний пакет `org.apkforge.mobile.verify` с отдельным тестовым ключом. Запускайте на чистом тестовом профиле ARM64 с Android 16. Выберите один из двух режимов. Команды выполняются из корня репозитория с теми же переменными SDK и NDK, что и выше.
+
+### Установка через сеть
+
+```sh
+bash scripts/build-device-probe.sh --download-debian
+adb install -r dist/device-probe-download.apk
+```
+
+Этот вариант при запуске загружает Debian и выполняет тот же план установки, что и **Linux → Установить Debian**. Он проверяет размер архива, SHA-256, распаковку, запуск гостевой программы и версию Debian. Для теста нужна сеть.
+
+### Установка из архива
+
+```sh
+APKFORGE_TEST_DEBIAN=/path/to/base-debian-arm64.tar.gz bash scripts/build-device-probe.sh
+adb install -r dist/device-probe.apk
+```
+
+Второй вариант содержит архив прежнего формата, который поддерживает импорт из Android. SHA-256 проверяется до сборки и на устройстве. Для теста не нужна сеть.
+
+### Запуск и результат
+
+```sh
+adb shell am start -n org.apkforge.mobile.verify/android.app.NativeActivity
+adb logcat --pid="$(adb shell pidof -s org.apkforge.mobile.verify | tr -d '\r')" | grep AF_PROBE
+```
+
+Оба варианта создают и подписывают тестовый HTML-проект, затем проверяют Debian. Успешный запуск содержит `/usr/bin/true OK`, вывод оболочки с архитектурой и версией Debian, а также `AF_PROBE PASS`. Ошибка выводится как `AF_PROBE FAIL`. Варианты используют отдельные папки, чтобы готовые файлы одной проверки не влияли на другую. При повторном запуске с уже существующей системой проверка установки останавливается.
+
+Тестовые APK не предназначены для GitHub Releases. Не используйте ключ публичной версии для тестовой подписи.

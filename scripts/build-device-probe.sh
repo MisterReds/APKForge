@@ -12,8 +12,18 @@ export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 --remap-path-prefix=$HOME=/build"
-archive="$(realpath "${APKFORGE_TEST_DEBIAN:?Specify the pinned legacy Debian ARM64 base archive}")"
-echo "ea47ac738292fa96cfad2a7a8cafc254a213747a92acacb23a12266edc9fd620  $archive" | sha256sum -c -
+# Online QA explicitly exercises the same InstallPlan as the Linux tab.
+# The offline fixture never downloads data or shares a rootfs with this mode.
+if [[ $# == 1 && $1 == --download-debian ]]; then
+    mode=download
+elif [[ $# == 0 ]]; then
+    mode=import
+    archive="$(realpath "${APKFORGE_TEST_DEBIAN:?Specify the pinned legacy Debian ARM64 base archive}")"
+    echo "ea47ac738292fa96cfad2a7a8cafc254a213747a92acacb23a12266edc9fd620  $archive" | sha256sum -c -
+else
+    echo 'Usage: build-device-probe.sh [--download-debian]' >&2
+    exit 2
+fi
 stage=$(mktemp -d)
 trap 'find "$stage" -depth -delete' EXIT
 sign="${APKFORGE_PROBE_SIGNING:-$HOME/.config/apkforge/device-probe}"
@@ -25,7 +35,13 @@ if [[ ! -e "$sign/probe.p12" && ! -e "$sign/probe.pass" ]]; then
 fi
 cargo build -j2 --profile preview --locked --target aarch64-linux-android --lib -p apkforge-android --features native-html-build,qwen-agent,device-probe
 sed -e 's/package="org.apkforge.mobile"/package="org.apkforge.mobile.verify"/' -e 's/android:label="APKForge AI"/android:label="APKForge QA"/g' "$app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
-cp "$archive" "$stage/assets/qa-debian.gz"
+if [[ $mode == download ]]; then
+    echo 'Run the Debian installer on the QA device' > "$stage/assets/qa-download-debian"
+    out="$root/dist/device-probe-download.apk"
+else
+    cp "$archive" "$stage/assets/qa-debian.gz"
+    out="$root/dist/device-probe.apk"
+fi
 "$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets" -o "$stage/unsigned.apk"
 cp "$app"/runtime-libs/arm64-v8a/*.so "$stage/lib/arm64-v8a/"
 cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_android.so" "$stage/lib/arm64-v8a/"
@@ -35,6 +51,5 @@ zip -q -1 unsigned.apk lib/arm64-v8a/*.so
 "$tools/aapt" dump badging aligned.apk >badging
 grep -F "package: name='org.apkforge.mobile.verify' " badging
 grep -F "targetSdkVersion:'35'" badging
-out="$root/dist/device-probe.apk"
 "$tools/apksigner" sign --ks "$sign/probe.p12" --ks-key-alias device-probe --ks-pass "file:$sign/probe.pass" --v4-signing-enabled false --out "$out" aligned.apk
 "$tools/apksigner" verify "$out"

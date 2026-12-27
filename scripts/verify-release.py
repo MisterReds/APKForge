@@ -86,6 +86,17 @@ def verify_signer(signing, expected):
               f'Missing APK v{version} signature')
 
 
+def verify_entries(entries):
+    check(len(entries) == len(set(entries)), 'Duplicate archive entries')
+    check(ASSETS.issubset(entries), 'Missing compiler or Qwen assets')
+    for item in entries:
+        check(not item.startswith('/') and '..' not in Path(item).parts, 'Invalid APK path')
+        check(not item.startswith('assets/qa-'), 'Unexpected QA asset in public APK')
+        check(not re.match(r'^classes\d*\.dex$', item), 'Unexpected host DEX')
+        check(not item.lower().endswith(('.pk8', '.p12', '.jks', '.keystore', '.pass')),
+              'Signing material in APK')
+
+
 def verify(apk):
     tools = Path(os.environ['ANDROID_BUILD_TOOLS'])
     expected = (ROOT / 'docs/preview-cert.sha256').read_text().strip()
@@ -109,13 +120,7 @@ def verify(apk):
     run(tools / 'zipalign', '-c', '4', apk)
     with zipfile.ZipFile(apk) as archive:
         entries = archive.namelist()
-        check(len(entries) == len(set(entries)), 'Duplicate archive entries')
-        check(ASSETS.issubset(entries), 'Missing compiler or Qwen assets')
-        for item in entries:
-            check(not item.startswith('/') and '..' not in Path(item).parts, 'Invalid APK path')
-            check(not re.match(r'^classes\d*\.dex$', item), 'Unexpected host DEX')
-            check(not item.lower().endswith(('.pk8', '.p12', '.jks', '.keystore', '.pass')),
-                  'Signing material in APK')
+        verify_entries(entries)
         members = [item for item in entries if item.startswith('lib/') and not item.endswith('/')]
         libs = {Path(item).name for item in members}
         check(TOOLS.issubset(libs), f'Missing tools: {sorted(TOOLS - libs)}')

@@ -31,7 +31,7 @@ fn exercise(activity: AndroidApp, root: PathBuf) -> releases::Result<()> {
     let mut app = ForgeApp::new(root.clone());
     app.android_app = Some(activity.clone());
     let store = app.store.as_ref().ok_or("storage")?;
-    let cfg = app.proot_config()?;
+    let mut cfg = app.proot_config()?;
     let android = std::process::Command::new("/system/bin/sh")
         .args([
             "-c",
@@ -56,7 +56,33 @@ fn exercise(activity: AndroidApp, root: PathBuf) -> releases::Result<()> {
         fs::metadata(verified)?.len(),
         record.code
     );
-    if !cfg.rootfs.join(".apkforge-ready").is_file() {
+    let online = activity
+        .asset_manager()
+        .open(c"qa-download-debian")
+        .is_some();
+    if online {
+        // Never let an earlier import satisfy the install button test.
+        cfg.runtime_dir = cfg.app_files_dir.join("qa-debian-download");
+        cfg.rootfs = cfg.runtime_dir.join("rootfs");
+    }
+    if cfg.rootfs.exists() {
+        return Err(
+            "QA rootfs already exists. Use a fresh test profile for an installation test.".into(),
+        );
+    }
+    if online {
+        let plan = apkforge_runtime::InstallPlan::new(
+            &cfg.rootfs,
+            apkforge_runtime::ToolchainTask::Debian,
+        );
+        let version = plan.execute(&cfg, |step| {
+            let stage = step.lines().last().unwrap_or_default();
+            if !stage.ends_with('%') || stage.ends_with("0%") {
+                log::info!("AF_PROBE install {stage}");
+            }
+        })?;
+        log::info!("AF_PROBE downloaded Debian {version}");
+    } else {
         fs::create_dir_all(&cfg.runtime_dir)?;
         let path = cfg.runtime_dir.join("qa-debian.gz");
         let mut asset = activity
