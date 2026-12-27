@@ -118,6 +118,8 @@ name = "apkforge-core"
 version = "0.1.0"
 dependencies = [
  "html5gum",
+ "libc",
+ "libloading",
  "percent-encoding",
  "serde_json",
  "sha2",

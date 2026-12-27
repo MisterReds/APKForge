@@ -234,13 +234,7 @@ impl ProjectStore {
                         .ok_or_else(|| invalid("Нет родительской папки"))?,
                 )?;
                 let dest = self.checked_path(id, name)?;
-                // Hard-link first for atomic no-clobber semantics on internal storage.
-                fs::hard_link(&path, &dest)?;
-                if let Err(e) = fs::remove_file(&path) {
-                    let _ = fs::remove_file(dest);
-                    return Err(e);
-                }
-                Ok(())
+                crate::move_new(&path, &dest)
             }
             FileChange::New(_) => unreachable!(),
         }

@@ -346,7 +346,7 @@ pub fn restore(
             for rel in list {
                 let path = root.join(&rel);
                 releases::directory(path.parent().ok_or(FORMAT_ERROR)?.to_owned())?;
-                fs::hard_link(stage.join(rel), &path)?;
+                apkforge_core::move_new(&stage.join(rel), &path)?;
                 installed.push(path);
             }
         }

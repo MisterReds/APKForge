@@ -139,7 +139,7 @@ impl Review {
     fn commit(&self, store: &ProjectStore, staging: &Path) -> io::Result<()> {
         let id = &self.project;
         let mut destinations = Vec::new();
-        // Prepare every file and a rollback link before replacing any target.
+        // Prepare every file and a rollback copy before replacing any target.
         for (n, (diff, bytes)) in self.changes.iter().enumerate() {
             let path = store.checked_path(id, &diff.path)?;
             let parent = path
@@ -154,7 +154,8 @@ impl Review {
                 None
             } else {
                 let backup = staging.join(format!("{n}.old"));
-                fs::hard_link(&path, &backup)?;
+                fs::copy(&path, &backup)?;
+                fs::File::open(&backup)?.sync_all()?;
                 Some(backup)
             };
             let new = staging.join(format!("{n}.new"));
@@ -170,7 +171,7 @@ impl Review {
             let write = if old.is_some() {
                 fs::rename(new, path)
             } else {
-                fs::hard_link(new, path)
+                crate::move_new(new, path)
             };
             if let Err(error) = write {
                 let mut restored = true;

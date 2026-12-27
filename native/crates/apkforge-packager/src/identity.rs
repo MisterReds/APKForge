@@ -71,8 +71,7 @@ fn store_key(base: &Path, id: &str, key: &ProjectSigningKey) -> io::Result<()> {
     check_dir(base, id)?;
     let private = base.join(format!("{id}.pk8"));
     let public = base.join(format!("{id}.der"));
-    // The temporary directory is exclusively ours. Links are installed
-    // without replacing an existing key, even if another process races us.
+    // Write and sync both parts before installing each under an unused name.
     let stage = base.join(format!(
         ".keys-{}-{}",
         std::process::id(),
@@ -100,8 +99,8 @@ fn store_key(base: &Path, id: &str, key: &ProjectSigningKey) -> io::Result<()> {
             f.write_all(data)?;
             f.sync_all()?;
         }
-        fs::hard_link(&stage_key, &private)?;
-        if let Err(e) = fs::hard_link(&stage_cert, &public) {
+        apkforge_core::move_new(&stage_key, &private)?;
+        if let Err(e) = apkforge_core::move_new(&stage_cert, &public) {
             let _ = fs::remove_file(private);
             return Err(e);
         }

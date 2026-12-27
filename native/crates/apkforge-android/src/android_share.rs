@@ -47,6 +47,12 @@ pub fn export_file(
     launch_installer: bool,
 ) -> Result<(), Box<dyn Error>> {
     check_basename(display_name, mime, launch_installer)?;
+    if app.config().sdk_version() < 29 {
+        return Err(
+            "Для сохранения в Загрузки и установки из приложения нужен Android 10 или новее."
+                .into(),
+        );
+    }
     let len = std::fs::metadata(source)?.len();
     if len == 0 || len > 150 * 1024 * 1024 {
         return Err("APK size out of allowed bounds".into());
@@ -70,7 +76,7 @@ pub fn export_file(
         let values=env.new_object(jni_str!("android/content/ContentValues"),jni_sig!("()V"),&[])?;
         for (key,value) in [
             ("_display_name",display_name),
-            ("mime_type","application/vnd.android.package-archive"),
+            ("mime_type",mime),
             ("relative_path","Download/APKForge/")
         ]{
             let jk=env.new_string(key)?;
@@ -103,16 +109,20 @@ pub fn export_file(
             let write_result=(||->Result<(),Box<dyn Error>>{
                 let mut input=File::open(source)?;
                 let mut buffer=[0u8;64*1024];
+                let array=env.new_byte_array(buffer.len())?;
                 loop{
                     let count=input.read(&mut buffer)?;
                     if count==0{break;}
-                    let array=env.byte_array_from_slice(&buffer[..count])?;
+                    // JNI jbyte is signed; converting the slice preserves its bits.
+                    let signed=unsafe{std::slice::from_raw_parts(buffer.as_ptr().cast::<i8>(),count)};
+                    array.set_region(env,0,signed)?;
                     env.call_method(&stream,jni_str!("write"),jni_sig!("([BII)V"),
                         &[JValue::Object(&array),JValue::Int(0),JValue::Int(count as i32)])?;
                 }
                 env.call_method(&stream,jni_str!("flush"),jni_sig!("()V"),&[])?;
                 Ok(())
             })();
+            if write_result.is_err() && env.exception_check(){ env.exception_clear(); }
             let closed=env.call_method(&stream,jni_str!("close"),jni_sig!("()V"),&[]);
             write_result?;
             closed?;
@@ -131,10 +141,12 @@ pub fn export_file(
             Ok(())
         })();
         if let Err(err)=write {
+            if env.exception_check(){env.exception_clear();}
             let null=JObject::null();
             let _=env.call_method(&resolver,jni_str!("delete"),
                 jni_sig!("(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I"),
                 &[JValue::Object(&uri),JValue::Object(&null),JValue::Object(&null)]);
+            if env.exception_check(){env.exception_clear();}
             return Err(err);
         }
         if launch_installer {
