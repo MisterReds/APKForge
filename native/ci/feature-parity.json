@@ -182,7 +182,7 @@
       "legacy": "LocalLinuxRuntime ARM64 Debian/PRoot",
       "status": "partial",
       "evidence": [
-        "Pinned Debian download and rootfs extraction tested on the host. Android 15 QA extracted 4,226 files from the legacy archive. Guest launch and pre-download checks correctly reported unsupported x86-64. The ARM64 Android 16 emulator stopped before application install. An ARM64 guest under PRoot on a physical phone remains unverified."
+        "Pinned Debian download and rootfs extraction tested on the host. Android 15 QA extracted 4,226 files from the legacy archive. Guest launch and pre-download checks correctly reported unsupported x86-64. Android 16 and 11 ARM64 emulators on x86-64 stopped before application install. An ARM64 guest under PRoot on a physical phone remains unverified."
       ]
     },
     {
