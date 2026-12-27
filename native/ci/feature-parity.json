@@ -10,7 +10,7 @@
       "legacy": "AndroidManifest.xml / app signing",
       "status": "implemented-unverified",
       "evidence": [
-        "The source manifest targets org.apkforge.mobile, but the public 2.0.0 build explicitly targets org.apkforge.mobile.preview (code 200). It cannot upgrade the historical package."
+        "The source manifest targets org.apkforge.mobile, but the public 2.0.1 build explicitly targets org.apkforge.mobile.preview (code 201). It cannot upgrade the historical package."
       ]
     },
     {
@@ -222,7 +222,7 @@
       "legacy": "Entire studio UI test matrix and on-device workflows",
       "status": "blocked",
       "evidence": [
-        "See ../docs/release-2.0.0.md for scoped emulator and host evidence. Original package, physical device and live account gates are still open."
+        "See ../docs/release-2.0.0.md and ../docs/release-2.0.1.md for scoped emulator and host evidence. Original package, physical device and live account gates are still open."
       ]
     }
   ],

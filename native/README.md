@@ -2,13 +2,16 @@
 
 Хост написан на Rust. Интерфейс использует NativeActivity и egui. Системные окна ввода, браузер, буфер обмена и установщик доступны через JNI. В корне APK нет `classes.dex`. Шаблон для создаваемых пользователем HTML-приложений содержит собственную Activity с системным WebView.
 
-Публичная линия `org.apkforge.mobile.preview` продолжает версии 1.8.7 и 1.8.8. Для этого сохранены имена сценария сборки, профиля Cargo и ключа с суффиксом Preview. В интерфейсе версия 2.0.0 называется APKForge. Для исторической установки `org.apkforge.mobile` действует [отдельный контракт](../docs/release-contract.md).
+Публичная линия `org.apkforge.mobile.preview` продолжает версии 1.8.7 и 1.8.8. Для этого сохранены имена сценария сборки, профиля Cargo и ключа с суффиксом Preview. В интерфейсе версия 2.0.1 называется APKForge. Для исторической установки `org.apkforge.mobile` действует [отдельный контракт](../docs/release-contract.md).
 
 ## Проверки из каталога native
 
 ```sh
 cargo fmt --all -- --check
 cargo test --locked --workspace --exclude apkforge-android --features apkforge-packager/project-keygen
+mkdir -p ../dist
+rustc --edition 2024 --test crates/apkforge-android/src/insets_cache.rs -o ../dist/test-insets
+../dist/test-insets
 python3 -m unittest discover -s ci
 python3 ci/check_release.py
 ```
@@ -32,8 +35,8 @@ python3 ci/check_release.py
 ```sh
 bash scripts/build-preview.sh
 python3 scripts/notices.py
-python3 scripts/verify-release.py dist/APKForge-2.0.0-arm64-v8a.apk
-(cd dist && sha256sum APKForge-2.0.0-arm64-v8a.apk APKForge-2.0.0-notices.zip >SHA256SUMS && sha256sum -c SHA256SUMS)
+python3 scripts/verify-release.py dist/APKForge-2.0.1-arm64-v8a.apk
+(cd dist && sha256sum APKForge-2.0.1-arm64-v8a.apk APKForge-2.0.1-notices.zip >SHA256SUMS && sha256sum -c SHA256SUMS)
 ```
 
 Проверка выполняется и во время сборки. Она сверяет пакет, версию, подписи v2 и v3, сертификат, SDK, манифест, CRC, наличие ресурсов и архитектуру всех ELF-файлов. Для каждого файла проверяются зависимости, отсутствие старого пути библиотек Termux и совместимость сегментов LOAD со страницами 16 КиБ. Для несжатых библиотек в ZIP проверяется смещение данных по локальному заголовку. В Android SDK build-tools 35 и новее можно также выполнить `zipalign -c -P 16 -v 4 path/to/app.apk`. Установку и запуск необходимо дополнительно проверять на Android.
@@ -42,7 +45,7 @@ python3 scripts/verify-release.py dist/APKForge-2.0.0-arm64-v8a.apk
 
 ```sh
 mkdir -p dist/test-assets
-unzip -jo dist/APKForge-2.0.0-arm64-v8a.apk assets/rust-arm64.tar.gz assets/qwen-code.tar.gz -d dist/test-assets
+unzip -jo dist/APKForge-2.0.1-arm64-v8a.apk assets/rust-arm64.tar.gz assets/qwen-code.tar.gz -d dist/test-assets
 export APKFORGE_RUST_ASSET="$PWD/dist/test-assets/rust-arm64.tar.gz"
 export APKFORGE_QWEN_ASSET="$PWD/dist/test-assets/qwen-code.tar.gz"
 (cd native && cargo test --locked -p apkforge-runtime -- --ignored --test-threads=1)
@@ -50,4 +53,4 @@ export APKFORGE_QWEN_ASSET="$PWD/dist/test-assets/qwen-code.tar.gz"
 
 Для обновления HTML-шаблона используйте `python3 scripts/rebuild-html-runtime.py` с JDK 17 и теми же путями к Android SDK. Сценарий проверяет в DEX определения скомпилированных классов, включая `WebActivity$1`.
 
-Перед новым выпуском увеличьте versionCode и versionName в манифесте и версию apkforge-android в Cargo.toml и Cargo.lock. Проверьте установку поверх предыдущей публичной версии с тестовым проектом и повторную установку созданного в ней APK с прежним ключом. [Отчёт для 2.0.0](../docs/release-2.0.0.md).
+Перед новым выпуском увеличьте versionCode и versionName в манифесте и версию apkforge-android в Cargo.toml и Cargo.lock. Проверьте установку поверх предыдущей публичной версии с тестовым проектом и повторную установку созданного в ней APK с прежним ключом. [Отчёт для 2.0.1](../docs/release-2.0.1.md).

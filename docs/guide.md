@@ -1,10 +1,10 @@
-# APKForge 2.0.0 на телефоне
+# APKForge 2.0.1 на телефоне
 
-[Скачать APK](https://github.com/MisterReds/APKForge/releases/download/v2.0.0/APKForge-2.0.0-arm64-v8a.apk) · [Релизы](https://github.com/MisterReds/APKForge/releases) · [Публикация своего приложения](github.md)
+[Скачать APK](https://github.com/MisterReds/APKForge/releases/download/v2.0.1/APKForge-2.0.1-arm64-v8a.apk) · [Релизы](https://github.com/MisterReds/APKForge/releases) · [Публикация своего приложения](github.md)
 
-## Обновление с 1.8.7 или 1.8.8
+## Обновление с 1.8.7, 1.8.8 или 2.0.0
 
-В Obtainium добавьте `https://github.com/MisterReds/APKForge` и проверьте обновления. Выберите файл `APKForge-2.0.0-arm64-v8a.apk`. При ручном скачивании Android должен предложить обновить установленное приложение. После обновления значок подписан **APKForge**, идентификатор остался `org.apkforge.mobile.preview`.
+В Obtainium добавьте `https://github.com/MisterReds/APKForge` и проверьте обновления. Выберите файл `APKForge-2.0.1-arm64-v8a.apk`. При ручном скачивании Android должен предложить обновить установленное приложение. После обновления значок подписан **APKForge**, идентификатор остался `org.apkforge.mobile.preview`.
 
 Если приложение уже отслеживается, откройте в Obtainium карточку APKForge и потяните страницу вниз. Сверьте строку **Latest**, выберите **Update** и подтвердите обновление в окне Android. Если система запросит разрешение на установку, разрешайте её только доверенному источнику. После обновления источник в Obtainium останется тем же.
 
@@ -50,10 +50,10 @@
 
 ### Если не получается войти в Codex
 
-<img src="screens/login-options-200.png" width="32%" alt="Вход в Codex, код устройства и проверка сеанса">
+<img src="screens/login-options-200.png" width="32%" alt="Вход в Codex, код устройства и проверка сеанса"> <img src="screens/codex-help-201.png" width="32%" alt="Помощь со входом, ссылка на список доступных стран">
 
 - Если вы впервые открываете браузер, завершите его начальную настройку на телефоне. Если страница не появилась, вернитесь в APKForge и нажмите **Открыть страницу входа**.
-- Если браузер показал `unsupported_country_region_territory`, вернитесь в APKForge и нажмите **Отменить вход**. Проверьте [доступность ChatGPT в вашем регионе](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories). Если регион поддерживается и вы считаете отказ ошибкой, воспользуйтесь [рекомендациями поддержки OpenAI](https://help.openai.com/en/articles/9131992-chatgpt-and-api-services-in-unsupported-countries-and-territories).
+- Во время входа счётчик рядом с Codex показывает, сколько времени прошло с запуска запроса. Если браузер показал `unsupported_country_region_territory`, вернитесь в APKForge и нажмите **Отменить вход**. Откройте **Помощь со входом → Список стран на сайте OpenAI** или проверьте [доступность ChatGPT в вашем регионе](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories). Если регион поддерживается и вы считаете отказ ошибкой, воспользуйтесь [рекомендациями поддержки OpenAI](https://help.openai.com/en/articles/9131992-chatgpt-and-api-services-in-unsupported-countries-and-territories).
 - Для входа по коду откройте страницу авторизации из APKForge и введите код только на сайте OpenAI. Дождитесь подтверждения сеанса в приложении. Само появление кода ещё не означает успешный вход. Оба способа требуют доступа к сервису.
 - Для редактирования, локальной сборки, установки и запуска встроенных инструментов вход в ChatGPT не нужен.
 
