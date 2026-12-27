@@ -22,6 +22,31 @@
 
 [Контрольные суммы](https://github.com/MisterReds/APKForge/releases/download/v2.0.1/SHA256SUMS) · [Лицензии и уведомления](https://github.com/MisterReds/APKForge/releases/download/v2.0.1/APKForge-2.0.1-notices.zip)
 
+## Обновление с 1.8.7 через Obtainium
+
+После публикации на чистом эмуляторе Android 15 установили [версию 1.8.7](https://github.com/MisterReds/APKForge/releases/tag/v1.8.7), создали HTML-проект Orbit и добавили в `index.html` метку `Orbit187`. Из него собрали и установили Orbit 1.0.2.
+
+В Obtainium 1.7.6 добавили адрес `https://github.com/MisterReds/APKForge` без токена GitHub и дополнительных фильтров. В карточке появились установленная 1.8.7 и последняя v2.0.1. После нажатия **Update** и подтверждения Android установил обновление без промежуточных версий. Система указала установщиком `dev.imranr.obtainium`. Дата первой установки APKForge не изменилась, SHA-256 установленного `base.apk` совпал с опубликованным файлом.
+
+<p>
+  <img src="screens/obtainium-before-201.png" width="30%" alt="Установлена 1.8.7, доступна 2.0.1">
+  <img src="screens/obtainium-confirm-201.png" width="30%" alt="Android запрашивает подтверждение обновления APKForge">
+  <img src="screens/obtainium-after-201.png" width="30%" alt="Obtainium показывает установленную версию 2.0.1">
+</p>
+
+После обновления включили авиарежим и отключили Wi-Fi. В редакторе открыли файл из 1.8.7, собрали Orbit 1.0.3 и нажали **Установить APK**. Android обновил уже установленный Orbit. При запуске на экране появилась исходная метка. Из обоих APK извлечён `assets/index.html`, содержимое совпало байт в байт. Установка сохранила прежний пакет, время первой установки и SHA-256 сертификата Orbit `6659d12f23e1af94642d5c3e617ea69eec3ec1bc3f3403ed1b4871eabdd876d4`.
+
+<p>
+  <img src="screens/orbit-source187-201.png" width="30%" alt="В версии 1.8.7 сохранена метка Orbit187">
+  <img src="screens/orbit-source-201.png" width="30%" alt="Тот же файл в редакторе 2.0.1">
+  <img src="screens/orbit-build-201.png" width="30%" alt="Сборка Orbit 1.0.3 в обновлённом APKForge">
+</p>
+
+<p>
+  <img src="screens/orbit-update-201.png" width="30%" alt="Подтверждение обновления проекта Orbit">
+  <img src="screens/orbit-run-201.png" width="30%" alt="Обновлённый Orbit работает в авиарежиме с исходной меткой">
+</p>
+
 ## Проверка на Android 16
 
 Использован эмулятор Android 16 с API 36 и страницами памяти 16 КиБ. Команда `getconf PAGE_SIZE` вернула `16384`. Образ Google APIs для x86-64 исполнял код ARM64 через `libndk_translation.so`. Проверка на физическом устройстве ARM64 остаётся отдельным этапом.

@@ -9,9 +9,12 @@
 Если приложение уже отслеживается, откройте в Obtainium карточку APKForge и потяните страницу вниз. Сверьте строку **Latest**, выберите **Update** и подтвердите обновление в окне Android. Если система запросит разрешение на установку, разрешайте её только доверенному источнику. После обновления источник в Obtainium останется тем же.
 
 <p>
-  <img src="screens/obtainium-before-200.png" width="32%" alt="Obtainium предлагает перейти с 1.8.7 сразу на 2.0.0">
-  <img src="screens/obtainium-after-200.png" width="32%" alt="Obtainium после установки 2.0.0">
+  <img src="screens/obtainium-before-201.png" width="30%" alt="Obtainium предлагает перейти с 1.8.7 сразу на 2.0.1">
+  <img src="screens/obtainium-confirm-201.png" width="30%" alt="Подтверждение обновления APKForge в Android">
+  <img src="screens/obtainium-after-201.png" width="30%" alt="Obtainium после установки 2.0.1">
 </p>
+
+[Проверка обновления без потери проекта и ключа подписи](release-2.0.1.md#обновление-с-187-через-obtainium)
 
 Не удаляйте прежнюю установку и не сбрасывайте её данные. Если Android сообщает о несовместимой подписи, остановите установку и проверьте источник APK и имя пакета. Историческая версия `org.apkforge.mobile` хранит проекты отдельно.
 
