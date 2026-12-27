@@ -1,6 +1,6 @@
 [package]
 name = "apkforge-android"
-version = "1.8.8"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 apkforge-core = { path = "../apkforge-core" }
+time = "=0.3.55"
 apkforge-packager = { path = "../apkforge-packager", optional = true }
 apkforge-runtime = { path = "../apkforge-runtime" }
 apkforge-preview = { path = "../apkforge-preview" }
@@ -22,6 +23,8 @@ winit = { version = "0.30", default-features = false, features = ["android-nativ
 
 [features]
 default = []
+# Isolated non-release activity, requires the org.apkforge.mobile.verify package.
+device-probe = ["native-html-build"]
 # Enabling this adds on-device HTML->APK packaging and per-project certificate
 # generation in Rust; the rcgen/ring backend needs Android NDK Clang.
 native-html-build = ["dep:apkforge-packager", "apkforge-packager/project-keygen"]

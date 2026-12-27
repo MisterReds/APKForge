@@ -227,7 +227,7 @@ pub fn header(ui: &mut Ui, rect: Rect) {
     badge(
         p,
         rect.right_center() - vec2(62., 0.),
-        concat!("Preview  ", env!("CARGO_PKG_VERSION")),
+        concat!("ARM64  ·  ", env!("CARGO_PKG_VERSION")),
         MUTED,
         BUTTON,
     );
@@ -447,4 +447,93 @@ pub fn highlight(ui: &Ui, source: &str, width: f32, html: bool) -> std::sync::Ar
         append(&source[start..], color);
     }
     ui.fonts_mut(|f| f.layout_job(job))
+}
+/// Brief feedback beside the navigation bar, even when a long page is scrolled.
+/// The complete message is also kept at the end of the page.
+#[derive(Default)]
+pub struct Notice {
+    message: String,
+    until: f64,
+    details: bool,
+}
+
+impl Notice {
+    pub fn changed(&self, message: &str) -> bool {
+        self.message != message
+    }
+    pub fn draw(&mut self, ui: &mut Ui, main: &mut Rect, message: &str) {
+        let time = ui.input(|i| i.time);
+        if self.changed(message) {
+            self.message = message.to_owned();
+            self.details = false;
+            self.until = if message.is_empty() || message.starts_with("Открыт проект «")
+            {
+                0.
+            } else {
+                time + 5.5
+            };
+        }
+        if self.details {
+            let dialog = egui::Modal::new(Id::unique("status-details")).show(ui.ctx(), |ui| {
+                ui.set_max_width((main.width() - 28.).max(150.));
+                section(ui, "Сообщение");
+                ScrollArea::vertical()
+                    .max_height((main.height() - 105.).max(85.))
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(message).wrap().selectable(true));
+                    });
+                if action(ui, "Закрыть", true).clicked() {
+                    ui.close();
+                }
+            });
+            if dialog.should_close() {
+                self.details = false;
+                self.until = 0.;
+            }
+        }
+        if self.until <= time || main.height() < 166. || main.width() < 130. {
+            return;
+        }
+        let rect = Rect::from_min_max(pos2(main.left(), main.bottom() - 38.), main.max);
+        main.max.y = rect.top() - 5.;
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(
+                (self.until - time).min(5.5),
+            ));
+        let tap = ui.interact(rect, Id::unique("status-bar"), Sense::CLICK);
+        let p = ui.painter();
+        p.rect_filled(rect, 12, Color32::from_rgb(42, 46, 57));
+        p.circle_filled(pos2(rect.left() + 14., rect.center().y), 3.5, ORANGE);
+        let first = message
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(150)
+            .collect::<String>();
+        let mut job = egui::text::LayoutJob::simple(
+            first,
+            FontId::proportional(13.),
+            TEXT,
+            rect.width() - 48.,
+        );
+        job.wrap.max_rows = 1;
+        let text = p.layout_job(job);
+        p.galley(
+            pos2(rect.left() + 26., rect.center().y - text.size().y / 2.),
+            text,
+            TEXT,
+        );
+        p.text(
+            pos2(rect.right() - 14., rect.center().y),
+            Align2::CENTER_CENTER,
+            "›",
+            title(19.),
+            MUTED,
+        );
+        if tap.clicked() {
+            self.details = true;
+            ui.ctx().request_repaint();
+        }
+    }
 }

@@ -159,7 +159,7 @@ fn find_native_activity_output(workspace: &Path) -> io::Result<std::path::PathBu
     }
 }
 
-fn require_free(path: &Path, min_mib: u64) -> io::Result<()> {
+pub(crate) fn require_free(path: &Path, min_mib: u64) -> io::Result<()> {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| invalid("invalid storage path"))?;
     let mut data = std::mem::MaybeUninit::<libc::statvfs>::uninit();

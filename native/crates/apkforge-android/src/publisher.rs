@@ -1,82 +1,12 @@
+use super::clipboard::clipboard;
 use super::{android_preview, design, egui};
 use apkforge_agent::github::{Client, Mode, Plan};
-use jni::{
-    JValue, JavaVM, jni_sig, jni_str,
-    objects::{JObject, JString},
-    refs::Global,
-};
 use std::{
     fs,
     path::Path,
     sync::mpsc::{self, Receiver},
 };
 use winit::platform::android::activity::AndroidApp;
-
-// Only read the clipboard in response to an explicit user gesture.
-// Never put the credential in egui text/undo state or on disk.
-fn clipboard(app: &AndroidApp, copy: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let raw = app.activity_as_ptr() as jni::sys::jobject;
-    vm.attach_current_thread(|env| -> Result<String, Box<dyn std::error::Error>> {
-        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
-        let key = env.new_string("clipboard")?;
-        let manager = env
-            .call_method(
-                &activity,
-                jni_str!("getSystemService"),
-                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
-                &[JValue::Object(&key)],
-            )?
-            .l()?;
-        if let Some(value)=copy{
-            let label=env.new_string("GitHub")?;
-            let text=env.new_string(value)?;
-            let data=env.call_static_method(jni_str!("android/content/ClipData"),jni_str!("newPlainText"),jni_sig!("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),&[JValue::Object(&label),JValue::Object(&text)])?.l()?;
-            env.call_method(&manager,jni_str!("setPrimaryClip"),jni_sig!("(Landroid/content/ClipData;)V"),&[JValue::Object(&data)])?;
-            return Ok(String::new())
-        }
-        let clip = env
-            .call_method(
-                &manager,
-                jni_str!("getPrimaryClip"),
-                jni_sig!("()Landroid/content/ClipData;"),
-                &[],
-            )?
-            .l()?;
-        if clip.is_null() {
-            return Err("empty".into());
-        }
-        let item = env
-            .call_method(
-                &clip,
-                jni_str!("getItemAt"),
-                jni_sig!("(I)Landroid/content/ClipData$Item;"),
-                &[JValue::Int(0)],
-            )?
-            .l()?;
-        let text = env
-            .call_method(
-                &item,
-                jni_str!("getText"),
-                jni_sig!("()Ljava/lang/CharSequence;"),
-                &[],
-            )?
-            .l()?;
-        if text.is_null() {
-            return Err("no text".into());
-        }
-        let s = env
-            .call_method(
-                &text,
-                jni_str!("toString"),
-                jni_sig!("()Ljava/lang/String;"),
-                &[],
-            )?
-            .l()?;
-        let s = unsafe { JString::from_raw(env, s.into_raw() as jni::sys::jstring) };
-        Ok(s.try_to_string(env)?)
-    })
-}
 
 enum Reply {
     Checked(Client, Plan),
@@ -107,7 +37,7 @@ impl Publisher {
             self.open = false
         }
     }
-    pub fn start(&mut self, root: &Path, id: &str, name: &str, path: &Path) {
+    pub fn start(&mut self, root: &Path, id: &str, name: &str, path: &Path, version: &str) {
         if self.uploading {
             self.open = true;
             return;
@@ -118,12 +48,7 @@ impl Publisher {
             project: name.into(),
             ..Default::default()
         };
-        let count = fs::read_to_string(root.join("build-versions").join(id))
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok());
-        if let Some(n) = count {
-            self.tag = format!("v1.0.{n}")
-        }
+        self.tag = format!("v{version}");
         if let Ok(dest) = fs::read_to_string(root.join("github-targets").join(id)) {
             self.dest = dest
         }

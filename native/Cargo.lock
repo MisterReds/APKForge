@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "apkforge-android"
-version = "1.8.8"
+version = "2.0.0"
 dependencies = [
  "android_logger",
  "apkforge-agent",
@@ -107,6 +107,7 @@ dependencies = [
  "eframe",
  "jni",
  "log",
+ "time",
  "winit",
 ]
 
@@ -129,9 +130,13 @@ version = "0.1.0"
 dependencies = [
  "apkforge-core",
  "goblin",
+ "png",
  "rcgen",
  "rsa",
  "rust-apk",
+ "serde",
+ "serde_json",
+ "sha2",
  "zeroize",
 ]
 
@@ -148,12 +153,16 @@ dependencies = [
 name = "apkforge-runtime"
 version = "0.1.0"
 dependencies = [
+ "apkforge-core",
  "flate2",
  "libc",
+ "serde_json",
  "sha2",
  "tar",
  "ureq",
+ "url",
  "vt100",
+ "zeroize",
 ]
 
 [[package]]

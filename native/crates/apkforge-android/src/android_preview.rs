@@ -48,3 +48,10 @@ fn launch(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
 pub fn open_device(app: &AndroidApp) -> Result<(), Box<dyn Error>> {
     launch(app, "https://auth.openai.com/codex/device")
 }
+
+pub fn open_authorize(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
+    if !apkforge_runtime::account::valid_browser_url(url) {
+        return Err("Недопустимая ссылка для авторизации".into());
+    }
+    launch(app, url)
+}

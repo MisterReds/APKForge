@@ -3,7 +3,10 @@
 //! No Java, Kotlin, WebView or shell subprocesses are used to unpack files.
 //! The compressed rootfs is kept *outside the APK* and fetched/imported
 //! on demand. This is not a secure container: PRoot has Android-app UID.
+pub mod account;
+mod builtin;
 mod terminal;
+pub use builtin::Builtin;
 pub use terminal::{TerminalEvent, TerminalSession};
 mod toolchain;
 pub use toolchain::ToolchainTask;

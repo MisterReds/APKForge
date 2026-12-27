@@ -1,4 +1,4 @@
-use super::{ForgeApp, Tab, android_preview, android_proot, design, egui};
+use super::{ForgeApp, Tab, android_preview, design, egui};
 use apkforge_runtime::{TerminalEvent, TerminalSession};
 use std::{fs, process::Command};
 
@@ -28,33 +28,16 @@ impl ForgeApp {
                 );
             }
         }
-        let mut command = if mode == "shell" {
+        let mut command = if mode == "js" {
+            super::local_tools::bundled(self.android_app.as_ref().ok_or("Нет Android Activity")?)?
+                .js_shell()
+                .map_err(|e| e.to_string())?
+        } else if mode == "shell" {
             let mut c = Command::new("/system/bin/sh");
             c.arg("-i");
             c
         } else {
-            let app = self
-                .android_app
-                .as_ref()
-                .ok_or("Android Activity недоступна")?;
-            let native = android_proot::native_libraries(app).map_err(|e| e.to_string())?;
-            let exe = native.join("libcodex.so");
-            if !exe.is_file() {
-                return Err("Эта сборка APKForge не содержит Codex для Android.".into());
-            }
-            let cert = home.join("ca-bundle.crt");
-            let temp = home.join("ca-bundle.tmp");
-            let _ = fs::remove_file(&temp);
-            use std::io::Write;
-            let mut file = fs::File::create_new(&temp).map_err(|e| e.to_string())?;
-            file.write_all(include_bytes!("codex-ca.crt"))
-                .and_then(|_| fs::rename(&temp, &cert))
-                .map_err(|e| e.to_string())?;
-            let mut c = Command::new(exe);
-            c.env("LD_LIBRARY_PATH", &native)
-                .env("SSL_CERT_FILE", &cert)
-                .env("CODEX_CA_CERTIFICATE", &cert)
-                .env("CODEX_HOME", state);
+            let mut c = self.codex_command()?;
             match mode {
                 "login" => {
                     c.args(["login", "--device-auth"]);
@@ -100,6 +83,7 @@ impl ForgeApp {
                 self.terminal_status = match mode {
                     "login" => "Запрашиваю код входа у OpenAI…",
                     "shell" => "Терминал Android",
+                    "js" => "QuickJS · JavaScript",
                     "codex" => "Codex CLI",
                     "logout" => "Выход из Codex…",
                     _ => "Проверяю вход…",
@@ -120,6 +104,9 @@ impl ForgeApp {
                     Some(TerminalEvent::Screen(s)) => self.terminal_screen = s,
                     Some(TerminalEvent::Error(e)) => self.terminal_status = e,
                     Some(TerminalEvent::Exited(code)) => {
+                        if self.cli_mode == "login" && code == Some(0) {
+                            self.login = Default::default();
+                        }
                         self.terminal_status = match (self.cli_mode, code) {
                             ("login", Some(0)) => {
                                 "Вход выполнен. Открой проект и запусти Codex.".into()
@@ -236,7 +223,7 @@ impl ForgeApp {
     }
     pub(super) fn agent_controls(&mut self, ui: &mut egui::Ui) {
         if self.terminal.is_some() || !self.terminal_status.is_empty() {
-            if matches!(self.cli_mode, "shell" | "debian" | "qwen") {
+            if matches!(self.cli_mode, "shell" | "debian" | "qwen" | "js") {
                 if ui.button("Перейти в открытый терминал").clicked() {
                     self.tab = Tab::Linux
                 }
@@ -245,18 +232,24 @@ impl ForgeApp {
                 return;
             }
         }
-        design::card().show(ui,|ui|{
-        ui.set_min_width(ui.available_width());
-        design::section(ui,"Codex · встроенный CLI");
-        ui.small("Вход через ChatGPT по коду устройства. Debian и Node.js не нужны.");
-        if design::action(ui,"Войти в Codex",true).clicked(){self.begin_local("login")}
-        ui.horizontal_wrapped(|ui|{
-            if ui.button("Проверить вход").clicked(){self.begin_local("status")}
-            if ui.button("Выйти").clicked(){self.begin_local("logout")}
-        });
-        if design::action(ui,"Запустить Codex в проекте",false).clicked(){self.begin_local("codex")}
-        ui.small("Сеанс хранится в данных APKForge. Терминал и локальные инструменты работают с теми же правами. Запускай только доверенный код.");
-    });
+        if self.terminal.is_some() || !self.terminal_status.is_empty() {
+            return;
+        }
+        self.login_controls(ui);
+        if self.login.running() {
+            return;
+        }
+        if self.project.is_some() {
+            if design::action(ui, "Терминал Codex в проекте", false).clicked() {
+                self.begin_local("codex");
+            }
+            design::hint(
+                ui,
+                "Терминал может менять файлы APKForge. Перед запуском сохраняется снимок проекта.",
+            );
+        } else if ui.button("Выбрать проект").clicked() {
+            self.tab = Tab::Projects;
+        }
         if !self.status.is_empty() {
             design::hint(ui, &self.status);
         }

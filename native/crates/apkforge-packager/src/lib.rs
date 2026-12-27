@@ -6,7 +6,11 @@
 #[cfg(feature = "project-keygen")]
 mod identity;
 #[cfg(feature = "project-keygen")]
+pub mod releases;
+mod settings;
+#[cfg(feature = "project-keygen")]
 pub use identity::{ProjectSigningKey, load_or_create, sign_project_apk};
+pub use settings::BuildSettings;
 
 use apk::{
     Apk, ApkBuilder, Manifest,
@@ -69,6 +73,37 @@ pub fn build_html_version(
     label: &str,
     code: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let options = BuildSettings {
+        package: package_id.into(),
+        label: label.into(),
+        internet: true,
+        ..Default::default()
+    };
+    if label.trim().is_empty() {
+        return Err("invalid display label".into());
+    }
+    build_html_configured(
+        store,
+        project_id,
+        template_bytes,
+        output_path,
+        &options,
+        code,
+    )
+}
+pub fn build_html_configured(
+    store: &ProjectStore,
+    project_id: &str,
+    template_bytes: &[u8],
+    output_path: impl AsRef<Path>,
+    settings: &BuildSettings,
+    code: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let project = store.get(project_id)?;
+    settings.validate()?;
+    let package_id = settings.package.as_str();
+    let label = settings.label_for(&project);
+    let version_name = settings.version_for(code);
     apk::VersionCode::try_new(code).map_err(|_| "Invalid version")?;
     if template_bytes.len() as u64 > MAX_TEMPLATE_BYTES {
         return Err("HTML runtime template exceeds size limit".into());
@@ -96,10 +131,9 @@ pub fn build_html_version(
         r#"
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
   package="{package_id}"
-  android:versionCode="{code}" android:versionName="1.0.{code}">
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
-  <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:label="{label_escaped}">
+  android:versionCode="{code}" android:versionName="{version_name}">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+  <application android:label="{label_escaped}" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
     <activity android:name="org.apkforge.webapp.WebActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
@@ -116,8 +150,9 @@ pub fn build_html_version(
             .replace('"', "&quot;")
     );
     let mut builder = ApkBuilder::new(Manifest::parse(&manifest)?);
+    settings.configure(store, project_id, &mut builder)?;
     builder.dex(dex);
-    let files = store.project_files(project_id)?;
+    let files = store.shareable_files(project_id)?;
     if files.len() > MAX_FILES {
         return Err("too many project files".into());
     }
@@ -171,6 +206,25 @@ pub fn build_native_version(
     code: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let project = store.get(project_id)?;
+    build_native_configured(
+        store,
+        project_id,
+        library,
+        output,
+        &BuildSettings::for_project(&project),
+        code,
+    )
+}
+pub fn build_native_configured(
+    store: &ProjectStore,
+    project_id: &str,
+    library: impl AsRef<Path>,
+    output: impl AsRef<Path>,
+    settings: &BuildSettings,
+    code: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let project = store.get(project_id)?;
+    settings.validate()?;
     if project.kind != ProjectKind::Rust {
         return Err("NativeActivity output requires a Rust project".into());
     }
@@ -182,17 +236,17 @@ pub fn build_native_version(
     if library.file_name().and_then(|s| s.to_str()) != Some("libforge_project.so") {
         return Err("unexpected NativeActivity library name".into());
     }
-    let package: apk::PackageName =
-        format!("org.apkforge.generated.{}", project.id.replace('-', "")).parse()?;
+    let package: apk::PackageName = settings.package.parse()?;
     let mut builder = ApkBuilder::native_activity(package.clone(), "forge_project".parse()?);
     builder
-        .label(project.name)
+        .label(settings.label_for(&project))
         .min_sdk(apk::ApiLevel::O)
         .target_sdk(apk::ApiLevel::VANILLA_ICE_CREAM)
         .version(
             apk::VersionCode::try_new(code).map_err(|_| "Invalid version")?,
-            &format!("1.0.{code}"),
+            &settings.version_for(code),
         );
+    settings.configure(store, project_id, &mut builder)?;
     let bytes = fs::read(library)?;
     let elf = goblin::elf::Elf::parse(&bytes)?;
     let entry = elf.dynsyms.iter().any(|symbol| {
