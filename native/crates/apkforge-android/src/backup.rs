@@ -154,12 +154,20 @@ impl Dialog {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }
         let enter = |ui: &mut egui::Ui, s: &mut Zeroizing<String>, label: &str| {
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut **s)
                     .desired_width(f32::INFINITY)
                     .password(true)
                     .char_limit(512)
                     .hint_text(label),
+            );
+            super::system_input::edit(
+                ui,
+                field,
+                &mut **s,
+                label,
+                super::system_input::Kind::Password,
+                512,
             );
         };
         enter(

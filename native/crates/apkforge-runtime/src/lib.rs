@@ -6,6 +6,8 @@
 pub mod account;
 mod builtin;
 mod qwen;
+#[cfg(unix)]
+mod shell;
 mod terminal;
 pub use builtin::Builtin;
 pub use terminal::{TERMINAL_COLS, TerminalColor, TerminalEvent, TerminalScreen, TerminalSession};

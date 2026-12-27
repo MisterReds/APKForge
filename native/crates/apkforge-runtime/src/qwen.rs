@@ -71,6 +71,9 @@ impl Builtin {
         c.arg("-i");
         Ok(c)
     }
+    pub(crate) fn qwen_entry(&self) -> std::path::PathBuf {
+        self.home.join(QWEN).join("cli-entry.js")
+    }
     pub fn qwen_ready(&self) -> bool {
         let dir = self.home.join(QWEN);
         fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
@@ -85,7 +88,7 @@ impl Builtin {
             return Err(io::Error::other("Сначала распакуй Qwen Code."));
         }
         let mut cmd = self.command("libnode.so")?;
-        cmd.arg(self.home.join(QWEN).join("cli-entry.js"))
+        cmd.arg(self.qwen_entry())
             .env("SHELL", "/system/bin/sh")
             .env("TERM", "xterm-256color")
             .env("QWEN_CODE_SKIP_UPDATE_CHECK_ONCE", "1")

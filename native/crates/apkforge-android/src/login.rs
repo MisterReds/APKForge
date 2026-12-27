@@ -87,6 +87,9 @@ impl Login {
 
 impl ForgeApp {
     pub(super) fn codex_command(&self) -> Result<Command, String> {
+        self.android_command(true)
+    }
+    pub(super) fn android_command(&self, codex: bool) -> Result<Command, String> {
         let files = self.private_files_path();
         let home = files.join("local-cli");
         let tmp = files.join("local-tmp");
@@ -99,7 +102,11 @@ impl ForgeApp {
         }
         let app = self.android_app.as_ref().ok_or("Android недоступен")?;
         let native = super::android_proot::native_libraries(app).map_err(|e| e.to_string())?;
-        let exe = native.join("libcodex.so");
+        let exe = if codex {
+            native.join("libcodex.so")
+        } else {
+            "/system/bin/sh".into()
+        };
         if !exe.is_file() {
             return Err("Эта сборка APKForge не содержит Codex для Android.".into());
         }

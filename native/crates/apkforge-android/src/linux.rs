@@ -228,7 +228,7 @@ impl ForgeApp {
         }
         design::hint(
             ui,
-            "Команды выполняются с правами APKForge. Если открыт проект, терминал запустится в его папке.",
+            "В терминале доступны node, qjs, rustc, ld.lld, codex и qwen. Команды работают с правами APKForge в папке открытого проекта.",
         );
         ui.add_space(6.);
         design::section(ui, "Debian ARM64");

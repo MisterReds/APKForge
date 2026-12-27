@@ -43,6 +43,7 @@ mod login;
     feature = "qwen-agent"
 ))]
 mod publisher;
+mod system_input;
 
 #[cfg(feature = "native-html-build")]
 mod builds;
@@ -312,11 +313,19 @@ impl ForgeApp {
         design::card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             design::project_hero(ui);
-            ui.add(
+            let name = ui.add(
                 egui::TextEdit::singleline(&mut self.new_name)
                     .margin(egui::Margin::symmetric(12, 11))
                     .desired_width(f32::INFINITY)
                     .hint_text("Название проекта"),
+            );
+            system_input::edit(
+                ui,
+                name,
+                &mut self.new_name,
+                "Название проекта",
+                system_input::Kind::Line,
+                120,
             );
             let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
             ui.horizontal(|ui| {
@@ -1017,6 +1026,10 @@ impl ForgeApp {
 
 impl eframe::App for ForgeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        if let Some(app) = &self.android_app {
+            system_input::bind(ui.ctx(), app, &mut self.status);
+        }
         self.editor_tick(ui.ctx());
         #[cfg(all(
             target_os = "android",

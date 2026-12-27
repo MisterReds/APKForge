@@ -71,13 +71,19 @@ impl ForgeApp {
                     line,
                 );
             }
+            let mut check=false;
+            let mut install=false;
             if model.receiver.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Запускаю инструменты…");
                 });
-            } else if design::action(ui, "Проверить инструменты", false).clicked()
-            {
+            }else{
+                check=design::action(ui,"Проверить инструменты",false).clicked();
+                install=design::action(ui,"Подготовить для терминала",false).clicked();
+                design::hint(ui,"Распаковать библиотеки Rust и Qwen Code из APK. Нужны до 300 МБ свободного места.");
+            }
+            if check||install{
                 let activity = app.clone();
                 let ctx = ui.ctx().clone();
                 let (tx, rx) = mpsc::channel();
@@ -95,6 +101,19 @@ impl ForgeApp {
                             return;
                         }
                     };
+                    if install{
+                        report(true,"Подготавливаю компилятор Rust…".into());
+                        match unpack(&activity,&tools){
+                            Ok(())=>report(true,"Rust · библиотеки готовы".into()),
+                            Err(e)=>report(false,e)
+                        }
+                        report(true,"Подготавливаю Qwen Code…".into());
+                        match activity.internal_data_path().ok_or_else(||"Недоступна папка приложения".to_string())
+                            .and_then(|home|super::local_cli::qwen_command(&activity,&home.join("local-qwen"))){
+                            Ok(_)=>report(true,"Qwen Code · файлы готовы".into()),
+                            Err(e)=>report(false,e)
+                        }
+                    }
                     let js = tools.js("console.log(6*7)");
                     match js {
                         Ok(result) if result.trim() == "42" => {
@@ -137,13 +156,21 @@ impl ForgeApp {
                 }
             });
             ui.collapsing("Выполнить JavaScript", |ui| {
-                ui.add(
+                let input = ui.add(
                     egui::TextEdit::multiline(&mut model.script)
                         .code_editor()
                         .lock_focus(false)
                         .desired_rows(3)
                         .desired_width(f32::INFINITY)
                         .hint_text("console.log(6 * 7)"),
+                );
+                super::system_input::edit(
+                    ui,
+                    input,
+                    &mut model.script,
+                    "JavaScript",
+                    super::system_input::Kind::Code,
+                    65536,
                 );
                 design::hint(
                     ui,

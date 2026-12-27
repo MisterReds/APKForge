@@ -57,10 +57,12 @@ impl ForgeApp {
             ui,
             "Снимок хранит файлы проекта. Восстановление создаст копию с отдельной подписью.",
         );
-        ui.add(
-            egui::TextEdit::singleline(&mut self.history.name)
-                .desired_width(f32::INFINITY)
-                .hint_text("Название снимка"),
+        super::system_input::line(
+            ui,
+            &mut self.history.name,
+            "Название снимка",
+            "Название снимка",
+            120,
         );
         if design::action(ui, "Создать снимок", true).clicked() {
             if self.dirty {

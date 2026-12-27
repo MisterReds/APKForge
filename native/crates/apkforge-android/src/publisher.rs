@@ -260,15 +260,16 @@ impl Publisher {
         } else {
             "Имя в твоём аккаунте"
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.dest)
-                .hint_text(if existing {
-                    "username/my-app"
-                } else {
-                    "my-app"
-                })
-                .desired_width(f32::INFINITY)
-                .char_limit(240),
+        super::system_input::line(
+            ui,
+            &mut self.dest,
+            "Репозиторий GitHub",
+            if existing {
+                "username/my-app"
+            } else {
+                "my-app"
+            },
+            240,
         );
         if ui.button("Вставить адрес или имя").clicked() {
             match clipboard(app, None)
@@ -283,17 +284,21 @@ impl Publisher {
             }
         }
         ui.label("Тег релиза");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.tag)
-                .desired_width(f32::INFINITY)
-                .char_limit(100),
-        );
+        super::system_input::line(ui, &mut self.tag, "Тег релиза", "v1.0.2", 100);
         ui.label("Что изменилось");
-        ui.add(
+        let notes = ui.add(
             egui::TextEdit::multiline(&mut self.notes)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY)
                 .char_limit(2500),
+        );
+        super::system_input::edit(
+            ui,
+            notes,
+            &mut self.notes,
+            "Описание релиза",
+            super::system_input::Kind::Multiline,
+            2500,
         );
         ui.add_space(4.);
         if !self.error.is_empty() {

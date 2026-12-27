@@ -139,19 +139,23 @@ impl ForgeApp {
             .id_salt(("apk-settings", &p.id))
             .show(ui, |ui| {
                 ui.label("Название на телефоне");
-                ui.add(
-                    egui::TextEdit::singleline(&mut config.label)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(&p.name)
-                        .char_limit(80),
+                super::system_input::line(
+                    ui,
+                    &mut config.label,
+                    "Название на телефоне",
+                    &p.name,
+                    80,
                 );
                 ui.label("Пакет приложения");
-                ui.add_enabled(
-                    data.counter == 0,
-                    egui::TextEdit::singleline(&mut config.package)
-                        .desired_width(f32::INFINITY)
-                        .char_limit(150),
-                );
+                ui.add_enabled_ui(data.counter == 0, |ui| {
+                    super::system_input::line(
+                        ui,
+                        &mut config.package,
+                        "Пакет приложения",
+                        "org.example.app",
+                        150,
+                    );
+                });
                 design::hint(
                     ui,
                     if data.counter == 0 {
@@ -161,11 +165,12 @@ impl ForgeApp {
                     },
                 );
                 ui.label(format!("Версия · код {next}"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut config.version)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(format!("Автоматически · 1.0.{next}"))
-                        .char_limit(48),
+                super::system_input::line(
+                    ui,
+                    &mut config.version,
+                    "Версия",
+                    &format!("Автоматически · 1.0.{next}"),
+                    48,
                 );
                 ui.checkbox(&mut config.internet, "Разрешить интернет");
                 ui.label("Иконка приложения");

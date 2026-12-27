@@ -328,10 +328,12 @@ impl ForgeApp {
                         ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
                     }
                 }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.editor.requested)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Путь, например css/style.css"),
+                super::system_input::line(
+                    ui,
+                    &mut self.editor.requested,
+                    "Путь к файлу",
+                    "Путь, например css/style.css",
+                    512,
                 );
                 let name = self.editor.requested.trim().to_owned();
                 let current = self.editor.path.clone();
@@ -376,8 +378,12 @@ impl ForgeApp {
                 }
                 ui.separator();
                 ui.label("Название проекта");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.rename_name).desired_width(f32::INFINITY),
+                super::system_input::line(
+                    ui,
+                    &mut self.rename_name,
+                    "Название проекта",
+                    "Название проекта",
+                    120,
                 );
                 if ui.button("Переименовать проект").clicked() {
                     match store.rename_native(id, &self.rename_name) {
@@ -399,13 +405,14 @@ impl ForgeApp {
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let mut changed = false;
         ui.collapsing("Поиск и правки", |ui| {
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.editor.query)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Найти в файле"),
-                )
-                .changed()
+            if super::system_input::line(
+                ui,
+                &mut self.editor.query,
+                "Найти в файле",
+                "Найти в файле",
+                4096,
+            )
+            .changed()
             {
                 self.editor.occurrence = 0;
             }
@@ -440,10 +447,12 @@ impl ForgeApp {
                 ui.small(format!("Найдено {count}"));
             });
             if !read_only {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.editor.replacement)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Заменить на"),
+                super::system_input::line(
+                    ui,
+                    &mut self.editor.replacement,
+                    "Заменить на",
+                    "Заменить на",
+                    4096,
                 );
                 if ui
                     .add_enabled(count > 0, egui::Button::new("Заменить все"))
@@ -615,6 +624,22 @@ impl ForgeApp {
                 ui.small(format!("{} строк", self.editor.text.lines().count()));
             }
         });
+        #[cfg(target_os = "android")]
+        if !read_only {
+            let keyboard = ui.button("Ввод Android");
+            if super::system_input::edit(
+                ui,
+                keyboard,
+                &mut self.editor.text,
+                &self.editor.path,
+                super::system_input::Kind::Code,
+                512 * 1024,
+            )
+            .changed()
+            {
+                self.changed(ui.ctx());
+            }
+        }
         let size = egui::vec2(
             ui.available_width(),
             (ui.available_height() - 46.).max(180.),

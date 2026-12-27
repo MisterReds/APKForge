@@ -286,13 +286,14 @@ impl Agents {
             ui,
             "Только для HTML и своего сервера Qwen Bridge. Токен хранится до закрытия APKForge.",
         );
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut self.bridge_url)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("https://bridge.example.org"),
-            )
-            .changed()
+        if super::system_input::line(
+            ui,
+            &mut self.bridge_url,
+            "Адрес Qwen Bridge",
+            "https://bridge.example.org",
+            512,
+        )
+        .changed()
         {
             self.token.zeroize();
         }
@@ -434,12 +435,20 @@ impl Agents {
                 }
             }
         }
-        ui.add(
+        let task = ui.add(
             egui::TextEdit::multiline(&mut self.input)
                 .desired_width(f32::INFINITY)
                 .desired_rows(4)
                 .char_limit(10000)
                 .hint_text("Например, добавь кнопку смены темы и объясни правки"),
+        );
+        super::system_input::edit(
+            ui,
+            task,
+            &mut self.input,
+            "Задача для агента",
+            super::system_input::Kind::Multiline,
+            10000,
         );
         ui.horizontal_wrapped(|ui| {
             if ui.button("Вставить текст").clicked() {

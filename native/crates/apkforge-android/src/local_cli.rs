@@ -174,7 +174,7 @@ impl ForgeApp {
                 .js_shell()
                 .map_err(|e| e.to_string())?
         } else if mode == "shell" {
-            let mut c = Command::new("/system/bin/sh");
+            let mut c = self.android_command(false)?;
             c.arg("-i");
             c
         } else {
@@ -196,11 +196,25 @@ impl ForgeApp {
             }
             c
         };
+        let mut path = "/system/bin:/system/xbin".to_owned();
+        if matches!(mode, "codex" | "node" | "shell") {
+            let tools = super::local_tools::bundled(
+                self.android_app.as_ref().ok_or("Android недоступен.")?,
+            )?;
+            let bin = tools.bin_dir().map_err(|e| e.to_string())?;
+            path.push(':');
+            path.push_str(&bin.to_string_lossy());
+            if mode == "shell" {
+                tools
+                    .init_shell(&mut command, &files)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         command
             .current_dir(cwd)
             .env("HOME", home)
             .env("SHELL", "/system/bin/sh")
-            .env("PATH", "/system/bin:/system/xbin")
+            .env("PATH", path)
             .env("TMPDIR", tmp)
             .env("LANG", "C.UTF-8")
             .env("TERM", "xterm-256color");
@@ -343,6 +357,18 @@ impl ForgeApp {
                         .char_limit(4096)
                         .hint_text("Команда или сообщение")
                         .desired_width(f32::INFINITY),
+                );
+                let field = super::system_input::edit(
+                    ui,
+                    field,
+                    &mut self.terminal_command,
+                    "Команда или сообщение",
+                    if self.tools.secret {
+                        super::system_input::Kind::Password
+                    } else {
+                        super::system_input::Kind::Line
+                    },
+                    4096,
                 );
                 ui.horizontal_wrapped(|ui| {
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

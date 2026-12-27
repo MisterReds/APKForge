@@ -21,7 +21,7 @@ pub struct Builtin {
     pub home: PathBuf,
 }
 
-fn safe_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn safe_dir(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     if !fs::symlink_metadata(path)?.is_dir() {
         return Err(io::Error::other("Неверная папка инструментов"));
