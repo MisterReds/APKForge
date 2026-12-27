@@ -8,7 +8,7 @@ mod builtin;
 mod qwen;
 mod terminal;
 pub use builtin::Builtin;
-pub use terminal::{TerminalColor, TerminalEvent, TerminalScreen, TerminalSession};
+pub use terminal::{TERMINAL_COLS, TerminalColor, TerminalEvent, TerminalScreen, TerminalSession};
 mod toolchain;
 pub use toolchain::{ToolchainTask, available_mib};
 mod kits;

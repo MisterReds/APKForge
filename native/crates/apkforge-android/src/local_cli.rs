@@ -36,7 +36,17 @@ fn terminal_color(color: apkforge_runtime::TerminalColor, default: egui::Color32
 fn display_terminal(ui: &mut egui::Ui, screen: &apkforge_runtime::TerminalScreen, login: bool) {
     let w = ui.available_width();
     let mut job = egui::text::LayoutJob::default();
-    let size = (w / 37.).clamp(10.8, 14.);
+    let size = ui.fonts_mut(|fonts| {
+        let mut size = 13.;
+        while size > 9.
+            && fonts.glyph_width(&egui::FontId::monospace(size), 'M')
+                * (apkforge_runtime::TERMINAL_COLS as f32)
+                > w - 4.
+        {
+            size -= 0.25;
+        }
+        size
+    });
     for span in &screen.spans {
         let mut color = terminal_color(span.fg, design::TEXT);
         let mut background = terminal_color(span.bg, design::BG);
@@ -59,7 +69,7 @@ fn display_terminal(ui: &mut egui::Ui, screen: &apkforge_runtime::TerminalScreen
         .max_height(if login {
             360.
         } else {
-            (ui.ctx().content_rect().height() * 0.45).clamp(128., 392.)
+            (ui.ctx().content_rect().height() * 0.54).clamp(128., 418.)
         })
         .auto_shrink([false, true])
         .stick_to_bottom(true)
@@ -306,7 +316,7 @@ impl ForgeApp {
         } else if !self.terminal_status.is_empty() {
             ui.colored_label(design::ORANGE, &self.terminal_status);
         }
-        if !self.terminal_screen.spans.is_empty() {
+        if !self.terminal_screen.text.trim().is_empty() {
             display_terminal(ui, &self.terminal_screen, login);
         } else if self.terminal.is_some() {
             ui.horizontal(|ui| {
@@ -319,6 +329,7 @@ impl ForgeApp {
             if !matches!(self.cli_mode, "login" | "logout" | "status") {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.terminal_command)
+                        .password(self.tools.secret)
                         .char_limit(4096)
                         .hint_text("Команда или сообщение")
                         .desired_width(f32::INFINITY),
@@ -330,7 +341,10 @@ impl ForgeApp {
                             field.request_focus();
                         }
                         match session.send_line(&self.terminal_command) {
-                            Ok(()) => self.terminal_command.clear(),
+                            Ok(()) => {
+                                zeroize::Zeroize::zeroize(&mut self.terminal_command);
+                                self.tools.secret = false;
+                            }
                             Err(e) => self.terminal_status = e.to_string(),
                         }
                     }
@@ -352,15 +366,16 @@ impl ForgeApp {
                             }
                         }
                     }
+                    ui.toggle_value(&mut self.tools.secret, "Скрыть ввод");
                     for (label, key) in [
                         ("Enter", "\r"),
                         ("Вверх", "\x1b[A"),
                         ("Вниз", "\x1b[B"),
-                        ("←", "\x1b[D"),
-                        ("→", "\x1b[C"),
+                        ("Влево", "\x1b[D"),
+                        ("Вправо", "\x1b[C"),
                         ("Tab", "\t"),
                         ("Esc", "\x1b"),
-                        ("⌫", "\x7f"),
+                        ("Стереть", "\x7f"),
                         ("Ctrl+D", "\x04"),
                         ("Ctrl+C", "\x03"),
                     ] {
@@ -387,7 +402,8 @@ impl ForgeApp {
         }
         if stop {
             self.terminal = None;
-            self.terminal_command.clear();
+            self.tools.secret = false;
+            zeroize::Zeroize::zeroize(&mut self.terminal_command);
             self.terminal_screen.clear();
             self.cli_mode = "";
             self.terminal_status.clear();

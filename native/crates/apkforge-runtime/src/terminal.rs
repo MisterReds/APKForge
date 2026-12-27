@@ -16,7 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const COLS: u16 = 60;
+pub const TERMINAL_COLS: u16 = 52;
+const COLS: u16 = TERMINAL_COLS;
 const ROWS: u16 = 24;
 pub use vt100::Color as TerminalColor;
 
@@ -103,7 +104,7 @@ pub struct TerminalSession {
     worker: Option<JoinHandle<()>>,
 }
 impl TerminalSession {
-    /// Start a user-approved process with a 60×24 mobile PTY.
+    /// Start a user-approved process with a 52×24 mobile PTY.
     /// Use PRootConfig::prepare() to provide a PRoot command.
     /// The caller must gate access behind an explicit UI action.
     pub fn start(mut command: Command) -> io::Result<Self> {
@@ -251,7 +252,7 @@ fn worker_loop(
             }
         }
         if changed && latest.elapsed() >= Duration::from_millis(80) {
-            // The screen is bounded to 24 x 60 cells, even if a command
+            // The screen is bounded to 24 x 52 cells, even if a command
             // continuously produces unbounded output.
             let screen = TerminalScreen::read(parser.screen());
             changed = events.try_send(TerminalEvent::Screen(screen)).is_err();

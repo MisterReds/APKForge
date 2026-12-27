@@ -29,6 +29,7 @@ pub(super) fn unpack(app: &AndroidApp, tools: &Builtin) -> Result<(), String> {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    pub(super) secret: bool,
     pub(super) qwen_start: Option<Receiver<Result<std::process::Command, String>>>,
     receiver: Option<Receiver<(bool, String)>>,
     lines: Vec<(bool, String)>,
