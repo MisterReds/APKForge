@@ -3,10 +3,37 @@
 use jni::{JValue, JavaVM, jni_sig, jni_str, objects::JObject, refs::Global};
 use winit::platform::android::activity::AndroidApp;
 
+fn root_insets<'local>(
+    env: &mut jni::Env<'local>,
+    activity: &JObject<'_>,
+) -> jni::errors::Result<JObject<'local>> {
+    let window = env
+        .call_method(
+            activity,
+            jni_str!("getWindow"),
+            jni_sig!("()Landroid/view/Window;"),
+            &[],
+        )?
+        .l()?;
+    let view = env
+        .call_method(
+            &window,
+            jni_str!("getDecorView"),
+            jni_sig!("()Landroid/view/View;"),
+            &[],
+        )?
+        .l()?;
+    env.call_method(
+        &view,
+        jni_str!("getRootWindowInsets"),
+        jni_sig!("()Landroid/view/WindowInsets;"),
+        &[],
+    )?
+    .l()
+}
+
+/// The caller is responsible for checking that this window is edge-to-edge.
 pub fn read(app: &AndroidApp) -> jni::errors::Result<[i32; 4]> {
-    if app.config().sdk_version() < 35 {
-        return Ok([0; 4]);
-    }
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let raw = app.activity_as_ptr() as jni::sys::jobject;
     vm.attach_current_thread(|env| {
@@ -42,22 +69,41 @@ pub fn read(app: &AndroidApp) -> jni::errors::Result<[i32; 4]> {
         let cutout = env
             .call_static_method(types, jni_str!("displayCutout"), jni_sig!("()I"), &[])?
             .i()?;
-        let safe = env
-            .call_method(
-                &insets,
-                jni_str!("getInsetsIgnoringVisibility"),
-                jni_sig!("(I)Landroid/graphics/Insets;"),
-                &[JValue::Int(bars | cutout)],
+        let gestures = env
+            .call_static_method(
+                types,
+                jni_str!("mandatorySystemGestures"),
+                jni_sig!("()I"),
+                &[],
             )?
-            .l()?;
-        Ok([
-            env.get_field(&safe, jni_str!("left"), jni_sig!("I"))?.i()?,
-            env.get_field(&safe, jni_str!("top"), jni_sig!("I"))?.i()?,
-            env.get_field(&safe, jni_str!("right"), jni_sig!("I"))?
-                .i()?,
-            env.get_field(&safe, jni_str!("bottom"), jni_sig!("I"))?
-                .i()?,
-        ])
+            .i()?;
+        let root = root_insets(env, &activity)?;
+        let mut pixels = [0; 4];
+        // The window metrics may be available before the view is attached.
+        // On resume, either source can temporarily lag behind the other.
+        for source in [&insets, &root] {
+            if source.is_null() {
+                continue;
+            }
+            let safe = env
+                .call_method(
+                    source,
+                    jni_str!("getInsetsIgnoringVisibility"),
+                    jni_sig!("(I)Landroid/graphics/Insets;"),
+                    &[JValue::Int(bars | cutout | gestures)],
+                )?
+                .l()?;
+            let sides = [
+                jni_str!("left"),
+                jni_str!("top"),
+                jni_str!("right"),
+                jni_str!("bottom"),
+            ];
+            for (value, side) in pixels.iter_mut().zip(sides) {
+                *value = (*value).max(env.get_field(&safe, side, jni_sig!("I"))?.i()?);
+            }
+        }
+        Ok(pixels)
     })
 }
 
@@ -71,30 +117,7 @@ pub fn keyboard(app: &AndroidApp) -> jni::errors::Result<i32> {
     let raw = app.activity_as_ptr() as jni::sys::jobject;
     vm.attach_current_thread(|env| {
         let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
-        let window = env
-            .call_method(
-                &activity,
-                jni_str!("getWindow"),
-                jni_sig!("()Landroid/view/Window;"),
-                &[],
-            )?
-            .l()?;
-        let view = env
-            .call_method(
-                &window,
-                jni_str!("getDecorView"),
-                jni_sig!("()Landroid/view/View;"),
-                &[],
-            )?
-            .l()?;
-        let root = env
-            .call_method(
-                &view,
-                jni_str!("getRootWindowInsets"),
-                jni_sig!("()Landroid/view/WindowInsets;"),
-                &[],
-            )?
-            .l()?;
+        let root = root_insets(env, &activity)?;
         if root.is_null() {
             return Ok(0);
         }

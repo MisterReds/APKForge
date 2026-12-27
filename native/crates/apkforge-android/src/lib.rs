@@ -30,6 +30,8 @@ mod device_probe;
 mod editor;
 mod history;
 #[cfg(target_os = "android")]
+mod insets_cache;
+#[cfg(target_os = "android")]
 mod linux;
 #[cfg(target_os = "android")]
 mod local_cli;
@@ -170,7 +172,7 @@ pub struct ForgeApp {
     #[cfg(all(target_os = "android", feature = "native-html-build"))]
     confirm_native_build: Option<(String, bool)>,
     #[cfg(target_os = "android")]
-    window_insets: Option<(egui::Vec2, [i32; 4])>,
+    window_insets: insets_cache::InsetsCache,
     #[cfg(target_os = "android")]
     ime: (i32, f64),
     #[cfg(target_os = "android")]
@@ -232,7 +234,7 @@ impl ForgeApp {
             #[cfg(all(target_os = "android", feature = "native-html-build"))]
             confirm_native_build: None,
             #[cfg(target_os = "android")]
-            window_insets: None,
+            window_insets: Default::default(),
             #[cfg(target_os = "android")]
             ime: (0, 0.),
             #[cfg(target_os = "android")]
@@ -1142,26 +1144,26 @@ impl eframe::App for ForgeApp {
             let mut bounds = ui.available_rect_before_wrap();
             let size = bounds.size();
             let scale = ui.ctx().pixels_per_point();
-            if let Some(app) = &self.android_app
-                && self.window_insets.map(|(old, _)| old) != Some(size)
-            {
-                let pixels = android_insets::read(app).unwrap_or_else(|err| {
-                    log::warn!("Could not read Android window insets: {err}");
-                    [0, (32.0 * scale) as i32, 0, (48.0 * scale) as i32]
-                });
-                self.window_insets = Some((size, pixels));
-            }
-            if let Some((_, pixels)) = self.window_insets {
-                let [left, top, right, bottom] = pixels.map(|px| px as f32 / scale);
+            if let Some(app) = &self.android_app {
+                let (now, focused) = ui.input(|i| (i.time, i.focused));
+                let ([left, top, right, bottom], delay) =
+                    self.window_insets
+                        .update([size.x, size.y, scale], focused, now, || {
+                            if app.config().sdk_version() < 35 {
+                                return None;
+                            }
+                            Some(android_insets::read(app).unwrap_or_else(|err| {
+                                log::warn!("Could not read Android window insets: {err}");
+                                [0, (32.0 * scale) as i32, 0, (48.0 * scale) as i32]
+                            }))
+                        });
+                if let Some(after) = delay {
+                    ui.ctx().request_repaint_after(after);
+                }
                 bounds.min += egui::vec2(left, top);
-                let now = ui.ctx().input(|i| i.time);
                 if ui.memory(|m| m.focused().is_some()) || self.ime.0 > 0 {
                     if now >= self.ime.1 {
-                        self.ime.0 = self
-                            .android_app
-                            .as_ref()
-                            .and_then(|app| android_insets::keyboard(app).ok())
-                            .unwrap_or(0);
+                        self.ime.0 = android_insets::keyboard(app).unwrap_or(0);
                         self.ime.1 = now + 0.15;
                     }
                     ui.ctx()
