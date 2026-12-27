@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import tomllib
@@ -24,6 +25,7 @@ TOOLS = {
     'libnode.so', 'liblld.so', 'libLLVM.so', 'libapkproot.so', 'libapkprootloader.so',
 }
 ASSETS = {'assets/rust-arm64.tar.gz', 'assets/qwen-code.tar.gz'}
+PAGE = 16 * 1024
 
 
 def check(ok, error):
@@ -35,25 +37,53 @@ def run(*cmd):
     return subprocess.check_output(cmd, text=True, env={**os.environ, 'LC_ALL': 'C'})
 
 
-def verify_library(archive, member, libs):
-    name = Path(member).name
-    check(re.fullmatch(r'lib[^/]+\.so', name) and member == f'lib/{ABI}/{name}',
-          f'Unexpected ABI or library path in {member}')
-    # Inspect the packaged copy, after SONAME/RUNPATH processing and ZIP compression.
-    with tempfile.NamedTemporaryFile() as tmp, archive.open(member) as src:
-        shutil.copyfileobj(src, tmp, 1024 * 1024)
-        tmp.flush()
-        elf = run('readelf', '-W', '-h', '-l', '-d', tmp.name)
-    check('ELF64' in elf and 'AArch64' in elf, f'Wrong architecture in {member}')
+def verify_elf(elf, name, libs):
+    check('ELF64' in elf and 'AArch64' in elf, f'Wrong architecture in {name}')
     loads = [line.split() for line in elf.splitlines() if line.strip().startswith('LOAD ')]
     check(loads, f'No ELF load segments in {name}')
     for load in loads:
-        check(int(load[-1], 0) >= 16384 and (int(load[1], 0) - int(load[2], 0)) % 16384 == 0,
+        check(int(load[-1], 0) >= PAGE and (int(load[1], 0) - int(load[2], 0)) % PAGE == 0,
               f'Incompatible 16 KiB alignment in {name}')
     check('/data/data/com.termux' not in elf, f'Unrelocated library in {name}')
     needed = set(re.findall(r'\(NEEDED\).*?\[(.*?)\]', elf))
     missing = needed - libs - SYSTEM
     check(not missing, f'Missing dependencies for {name}: {sorted(missing)}')
+
+
+def verify_zip_alignment(archive, member):
+    info = archive.getinfo(member)
+    if info.compress_type == zipfile.ZIP_DEFLATED:
+        # The package manager extracts compressed libraries before loading.
+        return
+    check(info.compress_type == zipfile.ZIP_STORED, f'Unknown compression for {member}')
+    # SDK 34 zipalign lacks -P 16. Read the local header, whose extra field
+    # can differ from the central directory after zipalign inserts padding.
+    archive.fp.seek(info.header_offset)
+    signature, name_size, extra_size = struct.unpack('<4s22xHH', archive.fp.read(30))
+    check(signature == b'PK\x03\x04', f'Invalid ZIP member {member}')
+    start = info.header_offset + 30 + name_size + extra_size
+    check(start % PAGE == 0, f'Unaligned stored library {member}')
+
+
+def verify_library(archive, member, libs):
+    name = Path(member).name
+    check(re.fullmatch(r'lib[^/]+\.so', name) and member == f'lib/{ABI}/{name}',
+          f'Unexpected ABI or library path in {member}')
+    verify_zip_alignment(archive, member)
+    # Inspect the packaged copy, after SONAME/RUNPATH processing and ZIP compression.
+    with tempfile.NamedTemporaryFile() as tmp, archive.open(member) as src:
+        shutil.copyfileobj(src, tmp, 1024 * 1024)
+        tmp.flush()
+        elf = run('readelf', '-W', '-h', '-l', '-d', tmp.name)
+    verify_elf(elf, name, libs)
+
+
+def verify_signer(signing, expected):
+    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', signing, re.M)
+    check(certs == [expected], 'Unexpected signing certificate')
+    for version in (2, 3):
+        check(re.search(rf'^Verified using v{version} scheme .*: true$', signing, re.M),
+              f'Missing APK v{version} signature')
 
 
 def verify(apk):
@@ -62,9 +92,7 @@ def verify(apk):
     version = tomllib.loads((APP / 'Cargo.toml').read_text())['package']['version']
     code = ET.parse(APP / 'AndroidManifest.xml').getroot().get(ANDROID + 'versionCode')
     signing = run(tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk)
-    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', signing, re.M)
-    check(certs == [expected], 'Unexpected signing certificate')
-    check(re.search(r'Verified using v[23] scheme .*: true', signing), 'Missing APK v2/v3 signature')
+    verify_signer(signing, expected)
     info = run(tools / 'aapt', 'dump', 'badging', apk)
     check(f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'" in info,
           'Package, build number or version mismatch')
