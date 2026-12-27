@@ -2,6 +2,20 @@ use super::{ForgeApp, Tab, android_preview, design, egui};
 use apkforge_runtime::{TerminalEvent, TerminalSession};
 use std::{fs, process::Command};
 
+fn running_label(mode: &str) -> &'static str {
+    match mode {
+        "login" => "Запрашиваю код входа у OpenAI…",
+        "shell" => "Терминал Android",
+        "node" => "Node.js · JavaScript",
+        "js" => "QuickJS · JavaScript",
+        "codex" => "Codex CLI",
+        "qwen" | "qwen-native" => "Qwen Code",
+        "logout" => "Выход из Codex…",
+        "status" => "Проверяю вход…",
+        _ => "Терминал",
+    }
+}
+
 fn terminal_color(color: apkforge_runtime::TerminalColor, default: egui::Color32) -> egui::Color32 {
     use apkforge_runtime::TerminalColor::*;
     use egui::Color32 as C;
@@ -235,16 +249,7 @@ impl ForgeApp {
                 self.terminal = Some(s);
                 self.preview = None;
                 self.status.clear();
-                self.terminal_status = match mode {
-                    "login" => "Запрашиваю код входа у OpenAI…",
-                    "shell" => "Терминал Android",
-                    "js" => "QuickJS · JavaScript",
-                    "node" => "Node.js · JavaScript",
-                    "codex" => "Codex CLI",
-                    "logout" => "Выход из Codex…",
-                    _ => "Проверяю вход…",
-                }
-                .into()
+                self.terminal_status = running_label(mode).into();
             }
             Err(e) => {
                 self.terminal_status = e;
@@ -380,6 +385,7 @@ impl ForgeApp {
                             Ok(()) => {
                                 zeroize::Zeroize::zeroize(&mut self.terminal_command);
                                 self.tools.secret = false;
+                                self.terminal_status = running_label(self.cli_mode).into();
                             }
                             Err(e) => self.terminal_status = e.to_string(),
                         }

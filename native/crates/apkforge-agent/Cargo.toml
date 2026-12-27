@@ -7,10 +7,10 @@ license="MIT"
 publish=false
 
 [dependencies]
+apkforge-process = { path = "../apkforge-process" }
 apkforge-core = { path = "../apkforge-core" }
 serde_json = "1"
 base64 = "0.23"
 zeroize = "1"
-libc = "0.2"
 url = "2"
 ureq = { version = "=3.5.2", default-features = false, features=["rustls","json"] }

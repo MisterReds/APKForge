@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{self, Read, Seek, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,
@@ -135,37 +135,35 @@ fn invoke(
         .write_all(prompt.as_bytes())
         .and_then(|_| stdin.rewind())
         .map_err(|_| IO)?;
-    command.current_dir(dir).stdin(stdin).stderr(Stdio::piped());
+    command.current_dir(dir);
     if provider == Provider::Codex {
         fs::write(dir.join("schema.json"), SCHEMA).map_err(|_| IO)?;
-        command
-            .args([
-                "exec",
-                "--sandbox",
-                "read-only",
-                "--no-read-memories",
-                "--no-subagents",
-                "--web-search",
-                "disabled",
-                "--ephemeral",
-                "--ignore-user-config",
-                "--ignore-rules",
-                "--skip-git-repo-check",
-                "--disable",
-                "shell_tool",
-                "--disable",
-                "unified_exec",
-                "--disable",
-                "shell_snapshot",
-                "--output-schema",
-                "schema.json",
-                "--output-last-message",
-                "answer.json",
-                "--color",
-                "never",
-                "-",
-            ])
-            .stdout(Stdio::null());
+        command.args([
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--no-read-memories",
+            "--no-subagents",
+            "--web-search",
+            "disabled",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--skip-git-repo-check",
+            "--disable",
+            "shell_tool",
+            "--disable",
+            "unified_exec",
+            "--disable",
+            "shell_snapshot",
+            "--output-schema",
+            "schema.json",
+            "--output-last-message",
+            "answer.json",
+            "--color",
+            "never",
+            "-",
+        ]);
     } else {
         // structured_output is a data return value, exempt from the CLI's
         // zero tool-call budget. The project is never mounted here.
@@ -187,20 +185,19 @@ fn invoke(
                 "--exclude-tools",
             ])
             .args(QWEN_DISABLED.split_ascii_whitespace())
-            .args(["-p", "Use the project request on stdin."])
-            .stdout(Stdio::piped());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
+            .args(["-p", "Use the project request on stdin."]);
     }
     if cancel.load(Ordering::Acquire) {
         return Err(STOP.into());
     }
-    let mut child = command
-        .spawn()
-        .map_err(|_| format!("Не удалось запустить {}.", provider.name()))?;
+    let mut child = apkforge_process::spawn(
+        &mut command,
+        apkforge_process::Streams::Task {
+            input: stdin,
+            capture: provider == Provider::Qwen,
+        },
+    )
+    .map_err(|_| format!("Не удалось запустить {}.", provider.name()))?;
     let stdout = child.stdout.take().map(|s| collect(s, 4 * MAX_ANSWER + 1));
     let stderr = collect(child.stderr.take().unwrap(), 32 * 1024);
     let started = Instant::now();
@@ -213,10 +210,6 @@ fn invoke(
             || result.is_err()
             || started.elapsed() > Duration::from_secs(280)
         {
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
             let _ = child.kill();
             let _ = child.wait();
             return Err(if cancel.load(Ordering::Acquire) {

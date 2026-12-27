@@ -3,14 +3,12 @@
 //! Android Bionic provides openpty() since API 23. No Termux, Java/Kotlin
 //! activity or WebView is needed; terminal emulator uses pure-Rust vt100.
 //! Runs the PRoot guest with the same Android UID; **not** a sandbox.
+use apkforge_process::Child;
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::process::CommandExt,
-    },
-    process::{Child, Command, Stdio},
+    os::fd::{AsRawFd, FromRawFd},
+    process::Command,
     sync::mpsc::{self, Receiver, Sender, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -130,23 +128,10 @@ impl TerminalSession {
         }
         let mut master = unsafe { File::from_raw_fd(master_fd) };
         let slave = unsafe { File::from_raw_fd(slave_fd) };
-        let stdin = slave.try_clone()?;
-        let stdout = slave.try_clone()?;
-        command.stdin(Stdio::from(stdin));
-        command.stdout(Stdio::from(stdout));
-        command.stderr(Stdio::from(slave));
-        // Create a distinct session and controlling TTY for bash, line
-        // disciplines and Ctrl+C. Only async-signal-safe calls in pre_exec.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
+        for raw in [master.as_raw_fd(), slave.as_raw_fd()] {
+            if unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
         }
         // Do not block worker on PTY when there is no output.
         let fd = master.as_raw_fd();
@@ -154,7 +139,8 @@ impl TerminalSession {
         if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
             return Err(io::Error::last_os_error());
         }
-        let child = command.spawn()?;
+        let child =
+            apkforge_process::spawn(&mut command, apkforge_process::Streams::Terminal(slave))?;
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (events_tx, events_rx) = mpsc::sync_channel::<TerminalEvent>(3);

@@ -87,8 +87,8 @@ name = "apkforge-agent"
 version = "0.1.0"
 dependencies = [
  "apkforge-core",
+ "apkforge-process",
  "base64",
- "libc",
  "serde_json",
  "ureq",
  "url",
@@ -155,10 +155,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "apkforge-process"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "libloading",
+]
+
+[[package]]
 name = "apkforge-runtime"
 version = "0.1.0"
 dependencies = [
  "apkforge-core",
+ "apkforge-process",
  "flate2",
  "libc",
  "serde_json",

@@ -1,9 +1,10 @@
 //! Codex app-server over private child stdio. The official CLI owns the OAuth
 //! callback, session and refresh. APKForge never reads or exports auth.json.
+use apkforge_process::Child;
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
@@ -149,12 +150,8 @@ impl Drop for Server {
 }
 impl Server {
     fn start(command: &mut Command) -> Reply<Self> {
-        let mut child = command
-            .args(["app-server", "--listen", "stdio://"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+        command.args(["app-server", "--listen", "stdio://"]);
+        let mut child = apkforge_process::spawn(command, apkforge_process::Streams::Server)
             .map_err(|_| "Не удалось запустить встроенный Codex. Проверь установку приложения.")?;
         let stdout = child.stdout.take().ok_or(CLOSED)?;
         let (tx, incoming) = mpsc::sync_channel(12);

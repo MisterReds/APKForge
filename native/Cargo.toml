@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/apkforge-core", "crates/apkforge-android", "crates/apkforge-packager", "crates/apkforge-runtime", "crates/apkforge-preview", "crates/apkforge-agent"]
+members = ["crates/apkforge-core", "crates/apkforge-android", "crates/apkforge-packager", "crates/apkforge-runtime", "crates/apkforge-preview", "crates/apkforge-agent", "crates/apkforge-process"]
 
 [profile.release]
 opt-level = "z"

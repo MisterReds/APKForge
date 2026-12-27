@@ -13,11 +13,18 @@ const TOOLS: &[(&str, &str)] = &[
     ("codex", "libcodex.so"),
 ];
 const INIT: &str = r#"PS1='forge $ '
+# Invoke the signed path directly. Android's native bridge may deny
+# realpath for an executable reached via a private directory symlink.
+node() { "$APKFORGE_NATIVE/libnode.so" "$@"; }
+qjs() { "$APKFORGE_NATIVE/libquickjs.so" "$@"; }
+codex() { "$APKFORGE_NATIVE/libcodex.so" "$@"; }
+forge_lld() { "$APKFORGE_NATIVE/liblld.so" -flavor gnu "$@"; }
+alias ld.lld=forge_lld
 rustc() {
     if [ -r "$APKFORGE_SYSROOT/.complete" ]; then
-        command rustc --sysroot "$APKFORGE_SYSROOT" "$@"
+        "$APKFORGE_NATIVE/librustc.so" --sysroot "$APKFORGE_SYSROOT" "$@"
     else
-        command rustc "$@"
+        "$APKFORGE_NATIVE/librustc.so" "$@"
     fi
 }
 qwen() {
@@ -25,7 +32,7 @@ qwen() {
         echo 'Сначала нажми «Подготовить для терминала» в Linux.'
         return 1
     fi
-    HOME="$APKFORGE_QWEN_HOME" QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=1 node "$APKFORGE_QWEN" "$@"
+    HOME="$APKFORGE_QWEN_HOME" QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=1 NO_UPDATE_NOTIFIER=1 "$APKFORGE_NATIVE/libnode.so" "$APKFORGE_QWEN" "$@"
 }
 printf '%s\n' 'APKForge  |  node  qjs  rustc  ld.lld  codex  qwen'
 "#;
@@ -67,6 +74,7 @@ impl Builtin {
         let qwen_home = home.join("local-qwen");
         crate::builtin::safe_dir(&qwen_home)?;
         cmd.env("ENV", startup)
+            .env("APKFORGE_NATIVE", &self.native)
             .env("APKFORGE_SYSROOT", self.sysroot())
             .env("APKFORGE_QWEN", self.qwen_entry())
             .env("APKFORGE_QWEN_HOME", qwen_home);
@@ -77,6 +85,47 @@ impl Builtin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interactive_commands_use_native_paths_with_quoted_arguments() {
+        let dir = std::env::temp_dir().join(format!("forge shell test {}", std::process::id()));
+        let tools = Builtin {
+            native: dir.join("native"),
+            home: dir.join("tools"),
+        };
+        fs::create_dir_all(&tools.native).unwrap();
+        tools.bin_dir().unwrap();
+        for (_name, binary) in TOOLS {
+            symlink("/bin/echo", tools.native.join(binary)).unwrap();
+        }
+        fs::create_dir_all(tools.sysroot()).unwrap();
+        fs::write(tools.sysroot().join(".complete"), "yes").unwrap();
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env_clear();
+        tools.init_shell(&mut cmd, &dir).unwrap();
+        let out = cmd
+            .arg("-c")
+            .arg(
+                r#". "$ENV"
+node 'a & b'
+qjs hello
+codex status
+ld.lld --version
+rustc --version
+"#,
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            text.ends_with(&format!(
+                "a & b\nhello\nstatus\n-flavor gnu --version\n--sysroot {} --version\n",
+                tools.sysroot().display()
+            )),
+            "{text}"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn commands_follow_the_installed_apk() {
         let home = std::env::temp_dir().join(format!("apkforge-commands-{}", std::process::id()));

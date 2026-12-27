@@ -11,7 +11,7 @@ use std::{
     io::{self, Read},
     os::unix::ffi::OsStrExt,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -215,13 +215,7 @@ fn spawn_drain(
 /// PRoot is not a sandbox. Only callers who deliberately selected an
 /// installer task in the UI should invoke this function.
 pub(crate) fn bounded_run(mut command: Command, timeout: Duration) -> io::Result<String> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-    let mut child = command.spawn()?;
+    let mut child = apkforge_process::spawn(&mut command, apkforge_process::Streams::Tool)?;
     let log = Arc::new(Mutex::new(String::new()));
     let out = spawn_drain(
         child.stdout.take().ok_or_else(|| invalid("no stdout"))?,
@@ -238,9 +232,6 @@ pub(crate) fn bounded_run(mut command: Command, timeout: Duration) -> io::Result
         }
         if started.elapsed() > timeout {
             // Kill this job's own group, including descendants holding output pipes.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::new(

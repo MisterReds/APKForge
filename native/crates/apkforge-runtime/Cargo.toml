@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+apkforge-process = { path = "../apkforge-process" }
 apkforge-core = { path = "../apkforge-core" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tar = "=0.4.44"
