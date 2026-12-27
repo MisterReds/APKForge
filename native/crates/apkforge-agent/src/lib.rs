@@ -190,9 +190,10 @@ impl QwenBridge {
             )
             .into());
         }
+        let base = store.source_hash(id)?;
         let payload = self.request_data(store, id, task, recent)?;
         let response = self.request("/run", Some(&payload))?;
-        apply_response(store, id, &response)
+        apply_response_at(store, id, &response, &base)
     }
 }
 
@@ -210,6 +211,15 @@ pub fn apply_response(
     store: &ProjectStore,
     id: &str,
     response: &Value,
+) -> Result<RunReport, Box<dyn Error>> {
+    apply_response_at(store, id, response, &store.source_hash(id)?)
+}
+
+fn apply_response_at(
+    store: &ProjectStore,
+    id: &str,
+    response: &Value,
+    base: &str,
 ) -> Result<RunReport, Box<dyn Error>> {
     if store.get(id)?.legacy {
         return Err(bad("historical projects are read-only").into());
@@ -255,27 +265,10 @@ pub fn apply_response(
         }
         validated.push((path.to_owned(), bytes));
     }
-    let mut new_files = store
-        .project_files(id)?
-        .into_iter()
-        .map(|f| (f.path, f.bytes))
-        .collect::<std::collections::HashMap<_, _>>();
-    for (path, bytes) in &validated {
-        new_files.insert(path.to_owned(), bytes.len() as u64);
-    }
-    if new_files.len() > MAX_ENTRIES || new_files.values().copied().sum::<u64>() > MAX_PROJECT {
-        return Err(bad("applying Qwen changes would exceed project quota").into());
-    }
-    let snap = if validated.is_empty() {
-        None
-    } else {
-        Some(store.snapshot_native(id, "Перед изменениями Qwen Code")?.id)
-    };
-    for (path, bytes) in validated {
-        // Each file is saved atomically. If an unexpected I/O error occurs
-        // after the snapshot, the safe snapshot survives for restore-as-copy.
-        store.write_binary_bounded(id, &path, &bytes)?;
-    }
+    let review = apkforge_core::Review::prepare(store, id, base, validated)?;
+    let snap = review
+        .apply(store, id, "Перед изменениями Qwen Code")?
+        .map(|s| s.id);
     let summary = response
         .get("summary")
         .and_then(Value::as_str)
@@ -368,3 +361,4 @@ mod tests {
     }
 }
 pub mod github;
+pub mod tasks;

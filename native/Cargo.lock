@@ -88,6 +88,7 @@ version = "0.1.0"
 dependencies = [
  "apkforge-core",
  "base64",
+ "libc",
  "serde_json",
  "ureq",
  "url",

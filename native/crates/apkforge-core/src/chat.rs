@@ -95,39 +95,75 @@ impl ProjectStore {
         role: &str,
         text: &str,
     ) -> io::Result<()> {
-        if !matches!(role, "user" | "assistant" | "error") {
-            return Err(invalid("unsupported native chat role"));
+        self.append_messages(id, provider, &[(role, text)])
+    }
+    pub fn append_native_turn(
+        &self,
+        id: &str,
+        provider: &str,
+        question: &str,
+        answer: &str,
+    ) -> io::Result<()> {
+        self.append_messages(id, provider, &[("user", question), ("assistant", answer)])
+    }
+    pub fn clear_native_chat(&self, id: &str, provider: &str) -> io::Result<()> {
+        let path = chat_path(self, id, provider)?;
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => fs::remove_file(path),
+            Ok(_) => Err(invalid("Invalid chat path")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
         }
-        if text.chars().count() > MAX_MESSAGE_CHARS {
-            return Err(invalid("chat message too long"));
-        }
+    }
+    fn append_messages(&self, id: &str, provider: &str, items: &[(&str, &str)]) -> io::Result<()> {
         let path = chat_path(self, id, provider)?;
         let mut messages = self.native_chat(id, provider)?;
         let when = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_millis() as u64;
-        messages.push(NativeChatMessage {
-            role: role.into(),
-            text: text.into(),
-            when,
-        });
-        while messages.len() > MAX_MESSAGES {
-            messages.remove(0);
+        for &(role, text) in items {
+            if !matches!(role, "user" | "assistant" | "error")
+                || text.chars().count() > MAX_MESSAGE_CHARS
+            {
+                return Err(invalid("invalid chat message"));
+            }
+            messages.push(NativeChatMessage {
+                role: role.into(),
+                text: text.into(),
+                when,
+            });
         }
+        // Rotate old records by both byte and count limits. Never discard
+        // just the question of a pair when rolling over the local history.
         let entries: Vec<_> = messages
             .into_iter()
             .map(|m| {
                 json!({
-                    "role":m.role,"text":m.text,"when":m.when,
+                    "role":m.role,"text":m.text,"when":m.when
                 })
             })
             .collect();
-        let bytes = serde_json::to_vec(&json!({"messages":entries}))?;
-        if bytes.len() as u64 > MAX_HISTORY_BYTES {
-            return Err(invalid("chat storage quota exceeded"));
+        let mut start = entries.len().saturating_sub(MAX_MESSAGES);
+        loop {
+            if start > 0
+                && entries[start]["role"] == "assistant"
+                && entries[start - 1]["role"] == "user"
+            {
+                start += 1;
+            }
+            if start >= entries.len() {
+                return Err(invalid("chat storage quota exceeded"));
+            }
+            let bytes = serde_json::to_vec(&json!({"messages":&entries[start..]}))?;
+            if bytes.len() as u64 <= MAX_HISTORY_BYTES {
+                return atomic_write(Path::new(&path), &bytes);
+            }
+            start += 1;
+            if start >= entries.len() {
+                return Err(invalid("chat storage quota exceeded"));
+            }
         }
-        atomic_write(Path::new(&path), &bytes)
     }
 }
 
@@ -175,6 +211,17 @@ mod tests {
                 .iter()
                 .any(|f| f.path.starts_with(".apkforge-chat"))
         );
+        for i in 0..46 {
+            store
+                .append_native_turn(&p.id, "qwen", &format!("Question {i}"), "OK")
+                .unwrap();
+        }
+        let messages = store.native_chat(&p.id, "qwen").unwrap();
+        assert!(messages.len() <= 85);
+        assert_eq!(messages.first().unwrap().role, "user");
+        assert_eq!(messages.last().unwrap().text, "OK");
+        store.clear_native_chat(&p.id, "qwen").unwrap();
+        assert!(store.native_chat(&p.id, "qwen").unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }
