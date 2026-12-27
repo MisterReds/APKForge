@@ -45,6 +45,13 @@ fn launch(app: &AndroidApp, url: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     })
 }
+pub fn open_supported_regions(app: &AndroidApp) -> Result<(), Box<dyn Error>> {
+    launch(
+        app,
+        "https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories",
+    )
+}
+
 pub fn open_device(app: &AndroidApp) -> Result<(), Box<dyn Error>> {
     launch(app, "https://auth.openai.com/codex/device")
 }

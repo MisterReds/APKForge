@@ -1,12 +1,18 @@
 //! Account controls stay native. OAuth credentials belong to the official CLI.
 use super::{ForgeApp, Tab, android_preview, clipboard, design, egui};
 use apkforge_runtime::account::{Action, Event, Pending};
-use std::{fs, io::Write, process::Command, time::Duration};
+use std::{
+    fs,
+    io::Write,
+    process::Command,
+    time::{Duration, Instant},
+};
 use winit::platform::android::activity::AndroidApp;
 
 #[derive(Default)]
 pub(super) struct Login {
     pending: Option<Pending>,
+    started: Option<Instant>,
     mode: Option<Action>,
     challenge: Option<Event>,
     pub(super) connected: Option<bool>,
@@ -22,6 +28,7 @@ impl Login {
     }
     fn clear(&mut self) {
         self.pending = None;
+        self.started = None;
         self.challenge = None;
         self.mode = None;
         self.opened = false;
@@ -152,7 +159,9 @@ impl ForgeApp {
         match self.codex_command() {
             Ok(command) => {
                 self.login.mode = Some(action);
-                self.login.pending = Some(Pending::start(command, action));
+                self.login.started = Some(Instant::now());
+                self.login.pending =
+                    Some(Pending::start(command, action, env!("CARGO_PKG_VERSION")));
                 self.login.message = match action {
                     Action::Browser => "Запрашиваю ссылку для входа…",
                     Action::Device => "Получаю код устройства от OpenAI…",
@@ -167,12 +176,30 @@ impl ForgeApp {
             }
         }
     }
+    fn region_help(&mut self, ui: &mut egui::Ui) {
+        design::hint(
+            ui,
+            "Если OpenAI показывает ошибку unsupported_country_region_territory, проверь доступность сервиса в своём регионе.",
+        );
+        if ui.button("Список стран на сайте OpenAI").clicked()
+            && let Some(app) = &self.android_app
+            && android_preview::open_supported_regions(app).is_err()
+        {
+            self.login.failed = true;
+            self.login.message = "Не удалось открыть справку. Проверь браузер Android.".into();
+        }
+    }
+
     pub(super) fn login_controls(&mut self, ui: &mut egui::Ui) {
         design::card().show(ui,|ui|{
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 design::section(ui,"Codex");
-                if self.login.running(){ui.spinner();}
+                if let Some(when) = self.login.started {
+                    ui.spinner();
+                    let elapsed = when.elapsed().as_secs();
+                    ui.monospace(format!("{}:{:02}", elapsed / 60, elapsed % 60));
+                }
                 else if self.login.connected==Some(true){ui.colored_label(design::GREEN,"Подключён");}
             });
             if !self.login.message.is_empty(){
@@ -194,6 +221,10 @@ impl ForgeApp {
                     self.login.clear();
                     self.login.message="Запрос остановлен. Состояние можно проверить повторно.".into();
                 }
+                if self.login.challenge.is_some() {
+                    design::hint(ui, "Если браузер показал ошибку, отмени вход. APKForge не видит содержимое страницы.");
+                    ui.collapsing("Помощь со входом", |ui| self.region_help(ui));
+                }
                 return;
             }
             if self.login.logout {
@@ -213,6 +244,7 @@ impl ForgeApp {
                 });
                 ui.collapsing("Помощь со входом",|ui|{
                     design::hint(ui,"При входе по коду устройства разреши этот способ в настройках безопасности ChatGPT, если он доступен. Если браузер не вернулся в приложение автоматически, открой APKForge и проверь вход.");
+                    self.region_help(ui);
                     if ui.button("Войти через терминал Codex").clicked(){self.begin_local("login");}
                 });
             }else{

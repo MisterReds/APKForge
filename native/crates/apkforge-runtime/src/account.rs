@@ -36,11 +36,11 @@ impl Drop for Pending {
     }
 }
 impl Pending {
-    pub fn start(mut command: Command, action: Action) -> Self {
+    pub fn start(mut command: Command, action: Action, version: &'static str) -> Self {
         let (tx, rx) = mpsc::channel();
         let (stop, cancel) = mpsc::channel();
         thread::spawn(move || {
-            let result = run(&mut command, action, &cancel, &tx);
+            let result = run(&mut command, action, &cancel, &tx, version);
             let _ = tx.send(match result {
                 Ok(signed) => Event::Account(signed),
                 Err(e) => Event::Failed(e.to_owned()),
@@ -65,6 +65,29 @@ const CLOSED: &str = "Процесс Codex остановился. Провер�
 const TIMEOUT: &str = "Codex не ответил вовремя. Проверь соединение и повтори попытку.";
 const LOGIN: &str =
     "Вход не завершён. Проверь интернет, доступ к ChatGPT и разрешение на вход по коду устройства.";
+const REGION: &str = "OpenAI сообщил об ограничении для этого региона. Проверь список поддерживаемых стран в разделе «Помощь со входом».";
+
+// A CLI error can include request details. Only expose known categories.
+fn login_error(error: &Value) -> &'static str {
+    let region = "unsupported_country_region_territory";
+    if [
+        Some(error),
+        error.get("code"),
+        error.get("message"),
+        error.pointer("/data/code"),
+        error.pointer("/data/error/code"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .any(|s| s.contains(region))
+    {
+        REGION
+    } else {
+        LOGIN
+    }
+}
+
 const CANCEL: &str = "Вход отменён.";
 type Reply<T> = Result<T, &'static str>;
 
@@ -194,9 +217,9 @@ impl Server {
             if msg.get("method").is_none()
                 && msg.get("id").and_then(Value::as_u64) == Some(id as u64)
             {
-                if msg.get("error").is_some() {
+                if let Some(error) = msg.get("error") {
                     return Err(if method == "account/login/start" {
-                        LOGIN
+                        login_error(error)
                     } else {
                         "Codex не смог выполнить запрос. Проверь соединение и повтори попытку."
                     });
@@ -222,9 +245,18 @@ fn run(
     action: Action,
     stop: &Receiver<()>,
     tx: &Sender<Event>,
+    version: &str,
 ) -> Reply<bool> {
     let mut server = Server::start(command)?;
-    server.call(1,"initialize",json!({"clientInfo":{"name":"apkforge","title":"APKForge","version":"2.0.0"},"capabilities":{}}),stop)?;
+    server.call(
+        1,
+        "initialize",
+        json!({
+            "clientInfo": {"name":"apkforge", "title":"APKForge", "version":version},
+            "capabilities":{}
+        }),
+        stop,
+    )?;
     server.send(json!({"method":"initialized","params":{}}))?;
     if action == Action::Logout {
         server.call(2, "account/logout", json!({}), stop)?;
@@ -282,7 +314,7 @@ fn run(
         };
         if msg["method"] == "account/login/completed" && msg["params"]["loginId"] == id {
             if msg["params"]["success"] != true {
-                return Err(LOGIN);
+                return Err(login_error(&msg["params"]["error"]));
             }
             return server.account(5, stop);
         }
@@ -330,6 +362,7 @@ mod tests {
             &format!(
                 r#"
             read init
+            case "$init" in *'"version":"test-version"'*) ;; *) exit 2 ;; esac
             echo '{{"id":1,"result":{{}}}}'
             read initialized
             read account
@@ -340,11 +373,49 @@ mod tests {
     }
 
     #[test]
+    fn login_errors_only_reveal_the_category() {
+        assert_eq!(
+            login_error(&json!({"message": "not authorized - private URL"})),
+            LOGIN
+        );
+        assert_eq!(
+            login_error(&json!({"data": {"code": "unsupported_country_region_territory"}})),
+            REGION
+        );
+        assert_eq!(
+            login_error(&json!("HTTP 403 unsupported_country_region_territory ...")),
+            REGION
+        );
+        assert!(!login_error(&json!("raw details")).contains("raw details"));
+    }
+
+    #[test]
+    fn denied_device_login_preserves_a_safe_reason() {
+        let mut c = fake(
+            r#"
+            echo '{"id":2,"result":{"account":null}}'
+            read login
+            echo '{"id":3,"error":{"message":"unsupported_country_region_territory private details"}}'
+        "#,
+        );
+        let (_stop, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        assert_eq!(
+            run(&mut c, Action::Device, &rx, &tx, "test-version"),
+            Err(REGION)
+        );
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
     fn existing_session_is_never_replaced_by_login() {
         let mut c = fake(r#"echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}'"#);
         let (_stop, rx) = mpsc::channel();
         let (tx, _) = mpsc::channel();
-        assert_eq!(run(&mut c, Action::Browser, &rx, &tx), Ok(true));
+        assert_eq!(
+            run(&mut c, Action::Browser, &rx, &tx, "test-version"),
+            Ok(true)
+        );
     }
 
     #[test]
@@ -362,7 +433,10 @@ mod tests {
         );
         let (_stop, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
-        assert_eq!(run(&mut c, Action::Device, &rx, &tx), Ok(true));
+        assert_eq!(
+            run(&mut c, Action::Device, &rx, &tx, "test-version"),
+            Ok(true)
+        );
         assert!(matches!(events.recv().unwrap(), Event::Device(_)));
     }
 
@@ -377,7 +451,10 @@ mod tests {
         );
         let (_stop, rx) = mpsc::channel();
         let (tx, events) = mpsc::channel();
-        assert_eq!(run(&mut c, Action::Device, &rx, &tx), Err(FORMAT));
+        assert_eq!(
+            run(&mut c, Action::Device, &rx, &tx, "test-version"),
+            Err(FORMAT)
+        );
         assert!(events.try_recv().is_err());
     }
 }
