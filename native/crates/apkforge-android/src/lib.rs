@@ -590,6 +590,12 @@ impl ForgeApp {
             return;
         }
         ui.heading("Сборка APK");
+        #[cfg(all(
+            target_os = "android",
+            feature = "native-html-build",
+            feature = "qwen-agent"
+        ))]
+        self.publisher.shortcut(ui);
         let Some(project) = self.project.clone() else {
             ui.label("Сначала выбери или создай проект.");
             if ui.button("Открыть проекты").clicked() {
@@ -1012,6 +1018,17 @@ impl ForgeApp {
 impl eframe::App for ForgeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.editor_tick(ui.ctx());
+        #[cfg(all(
+            target_os = "android",
+            feature = "native-html-build",
+            feature = "qwen-agent"
+        ))]
+        self.publisher.tick(
+            ui.ctx(),
+            &self.private_root,
+            &mut self.status,
+            self.tab == Tab::Build,
+        );
         #[cfg(target_os = "android")]
         self.login_tick(ui.ctx());
         #[cfg(all(target_os = "android", feature = "qwen-agent"))]

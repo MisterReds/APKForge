@@ -1,4 +1,5 @@
 //! Release-only publishing. Never upload a project tree, key, or credentials.
+use apkforge_core::content_hash;
 use serde_json::{Value, json};
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -85,6 +86,9 @@ impl Api for Client {
             ureq::Error::StatusCode(404) => {
                 "Репозиторий или ветка недоступны. Проверь имя и доступ токена.".into()
             }
+            ureq::Error::StatusCode(409) => {
+                "Ветка ещё не готова. Проверь первый коммит в репозитории и повтори выпуск.".into()
+            }
             ureq::Error::StatusCode(422) => {
                 "Имя или тег уже заняты либо не приняты GitHub. Проверь релизы и ветку.".into()
             }
@@ -103,7 +107,7 @@ impl Api for Client {
         serde_json::from_slice(&data).map_err(|_| "Неожиданный ответ GitHub".into())
     }
 }
-fn looks_secret(s: &str) -> bool {
+pub fn looks_secret(s: &str) -> bool {
     ["github_pat_", "ghp_", "gho_", "ghs_", "ghu_", "ghr_"]
         .iter()
         .any(|prefix| s.contains(prefix))
@@ -160,22 +164,47 @@ fn repository(v: &Value, repo: &str) -> Result<(u64, bool)> {
         v["private"].as_bool().ok_or("Неизвестная видимость")?,
     ))
 }
-fn check(api: &impl Api, mode: Mode, dest: &str, tag: &str) -> Result<Plan> {
-    let dest = dest.trim().trim_end_matches('/');
+pub fn destination(mode: Mode, text: &str) -> Result<String> {
+    let dest = text.trim().trim_end_matches('/');
     let dest = dest.strip_prefix("https://github.com/").unwrap_or(dest);
+    let dest = dest.strip_suffix(".git").unwrap_or(dest);
+    if mode == Mode::Existing {
+        if let Some((owner, name)) = dest.split_once('/')
+            && valid(owner)
+            && valid(name)
+        {
+            return Ok(dest.to_string());
+        }
+        return Err("Укажи владелец/репозиторий или полный HTTPS-адрес на GitHub.".into());
+    }
+    if valid(dest) {
+        return Ok(dest.to_owned());
+    }
+    Err("Укажи имя нового репозитория латиницей без пробелов.".into())
+}
+fn available_tag(api: &impl Api, repo: &str, tag: &str) -> Result<()> {
+    let tags = api.call(
+        &format!("/repos/{repo}/git/matching-refs/tags/{tag}"),
+        Call::Get,
+    )?;
+    let reference = format!("refs/tags/{tag}");
+    if tags
+        .as_array()
+        .ok_or("Не удалось проверить теги.")?
+        .iter()
+        .any(|t| t["ref"] == reference)
+    {
+        return Err("Тег уже существует. Собери обновление или задай новый тег.".into());
+    }
+    Ok(())
+}
+fn check(api: &impl Api, mode: Mode, dest: &str, tag: &str) -> Result<Plan> {
+    let dest = destination(mode, dest)?;
     let tag = tag.trim();
     if !valid(tag) || tag.starts_with('-') {
         return Err("Укажи тег, например v1.0.2.".into());
     }
     let existing = mode == Mode::Existing;
-    if !(if existing {
-        dest.split_once('/')
-            .is_some_and(|(a, b)| valid(a) && valid(b))
-    } else {
-        valid(dest)
-    }) {
-        return Err("Нужно имя нового репозитория или владелец/репозиторий для обновления. Используй латиницу без пробелов.".into());
-    }
     let me = api.call("/user", Call::Get)?;
     let login = me["login"]
         .as_str()
@@ -189,19 +218,7 @@ fn check(api: &impl Api, mode: Mode, dest: &str, tag: &str) -> Result<Plan> {
     };
     let (id, private) = if existing {
         let (id, p) = repository(&api.call(&format!("/repos/{repo}"), Call::Get)?, &repo)?;
-        let tags = api.call(
-            &format!("/repos/{repo}/git/matching-refs/tags/{tag}"),
-            Call::Get,
-        )?;
-        let reference = format!("refs/tags/{tag}");
-        if tags
-            .as_array()
-            .ok_or("Не удалось проверить теги.")?
-            .iter()
-            .any(|t| t["ref"] == reference)
-        {
-            return Err("Тег уже существует. Собери обновление или задай новый тег.".into());
-        }
+        available_tag(api, &repo, tag)?;
         (Some(id), p)
     } else {
         (None, mode == Mode::Private)
@@ -237,6 +254,19 @@ fn publish(api: &impl Api, p: Plan, notes: &str, apk: &[u8]) -> Result<String> {
         return Err("Репозиторий или видимость изменились. Повтори проверку.".into());
     }
     let tag = &p.tag;
+    if p.id.is_some() {
+        available_tag(api, repo, tag)?;
+    }
+    let expected = format!("sha256:{}", content_hash(apk));
+    let unchanged = || -> Result<()> {
+        let (current, visibility) = repository(&api.call(&base, Call::Get)?, repo)?;
+        if current != id || visibility != p.private {
+            return Err(
+                "Адрес или видимость репозитория изменились. Публикация остановлена.".into(),
+            );
+        }
+        Ok(())
+    };
     let metadata = json!({"tag_name":tag,"name":format!("{name} {tag}"),"body":notes,"draft":true,"prerelease":false});
     let draft = api
         .call(&format!("{base}/releases"), Call::Post(metadata))
@@ -245,20 +275,32 @@ fn publish(api: &impl Api, p: Plan, notes: &str, apk: &[u8]) -> Result<String> {
         })?;
     let rid = draft["id"]
         .as_u64()
-        .filter(|_| draft["draft"] == true)
+        .filter(|_| draft["draft"] == true && draft["tag_name"] == *tag)
         .ok_or("Проверь черновики GitHub.")?;
     let path = format!("{base}/releases/{rid}");
     let asset = format!("{name}-{tag}.apk");
     let finish = || -> Result<String> {
+        unchanged()?;
         let uploaded = api.call(&format!("{path}/assets?name={asset}"), Call::Upload(apk))?;
         if uploaded["state"] != "uploaded" || uploaded["size"].as_u64() != Some(apk.len() as u64) {
             return Err("Размер загрузки не подтверждён.".into());
         }
+        if uploaded["digest"].as_str() != Some(expected.as_str()) || uploaded["name"] != asset {
+            return Err(
+                "GitHub не подтвердил имя и SHA-256 загруженного APK. Релиз оставлен в черновиках."
+                    .into(),
+            );
+        }
+        unchanged()?;
         let release = api.call(
             &path,
             Call::Patch(json!({"draft":false,"make_latest":"true"})),
         )?;
-        if release["draft"] != false || release["tag_name"] != *tag {
+        if release["id"] != rid
+            || release["draft"] != false
+            || release["tag_name"] != *tag
+            || release["prerelease"] != false
+        {
             return Err("Публикация не подтверждена.".into());
         }
         Ok(format!("https://github.com/{repo}/releases/tag/{tag}"))
@@ -273,6 +315,8 @@ mod tests {
     struct Fake {
         private: bool,
         bad_size: bool,
+        bad_digest: bool,
+        changed_after_upload: bool,
         steps: RefCell<Vec<String>>,
     }
     impl Fake {
@@ -280,6 +324,8 @@ mod tests {
             Self {
                 private,
                 bad_size: false,
+                bad_digest: false,
+                changed_after_upload: false,
                 steps: Default::default(),
             }
         }
@@ -288,7 +334,9 @@ mod tests {
     impl Api for Fake {
         fn call(&self, path: &str, call: Call<'_>) -> Result<Value> {
             self.steps.borrow_mut().push(path.to_owned());
-            let repo = json!({"id":12,"full_name":"dev/App","private":self.private,"permissions":{"push":true}});
+            let changed = self.changed_after_upload
+                && self.steps.borrow().iter().any(|p| p.contains("/assets?"));
+            let repo = json!({"id":12,"full_name":"dev/App","private":self.private ^ changed,"permissions":{"push":true}});
             Ok(match (path, call) {
                 ("/user", Call::Get) => json!({"login":"dev"}),
                 ("/user/repos", Call::Post(data)) => {
@@ -307,15 +355,16 @@ mod tests {
                     assert_eq!(data["tag_name"], "v1.0.2");
                     assert_eq!(data["draft"], true);
                     assert_eq!(data["body"], "changes");
-                    json!({"id":81,"draft":true})
+                    json!({"id":81,"tag_name":"v1.0.2","draft":true})
                 }
                 ("/repos/dev/App/releases/81/assets?name=App-v1.0.2.apk", Call::Upload(data)) => {
                     assert_eq!(data, APK);
-                    json!({"size":if self.bad_size{0}else{APK.len()},"state":"uploaded"})
+                    json!({"size":if self.bad_size{0}else{APK.len()},"state":"uploaded","name":"App-v1.0.2.apk",
+                      "digest":if self.bad_digest{"sha256:invalid".to_owned()}else{format!("sha256:{}",content_hash(data))}})
                 }
                 ("/repos/dev/App/releases/81", Call::Patch(data)) => {
                     assert_eq!(data, json!({"draft":false,"make_latest":"true"}));
-                    json!({"tag_name":"v1.0.2","draft":false})
+                    json!({"id":81,"tag_name":"v1.0.2","draft":false,"prerelease":false})
                 }
                 _ => panic!("Unexpected GitHub request: {path}"),
             })
@@ -331,7 +380,7 @@ mod tests {
                 publish(&api, plan, "changes", APK).unwrap(),
                 "https://github.com/dev/App/releases/tag/v1.0.2"
             );
-            assert_eq!(api.steps.borrow().len(), 5)
+            assert_eq!(api.steps.borrow().len(), 7)
         }
     }
     #[test]
@@ -372,7 +421,23 @@ mod tests {
         api.bad_size = true;
         let plan = check(&api, Mode::Private, "App", "v1.0.2").unwrap();
         assert!(publish(&api, plan, "changes", APK).is_err());
-        assert_eq!(api.steps.borrow().len(), 4);
+        assert_eq!(api.steps.borrow().len(), 5);
+    }
+    #[test]
+    fn tampered_or_newly_public_upload_is_not_published() {
+        for digest in [true, false] {
+            let mut api = Fake::new(true);
+            api.bad_digest = digest;
+            api.changed_after_upload = !digest;
+            let plan = check(&api, Mode::Private, "App", "v1.0.2").unwrap();
+            assert!(publish(&api, plan, "changes", APK).is_err());
+            assert!(
+                !api.steps
+                    .borrow()
+                    .iter()
+                    .any(|path| path == "/repos/dev/App/releases/81")
+            );
+        }
     }
     #[test]
     fn reject_bad_input_before_network() {

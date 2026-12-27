@@ -328,6 +328,15 @@ impl BuildRecord {
         }
         Ok(path)
     }
+    /// Return the verified archive bytes, never a freshly rebuilt or user-provided file.
+    pub fn verified_bytes(&self, store: &ProjectStore) -> Result<Vec<u8>> {
+        let path = self.verified_path(store)?;
+        let data = read(&path, MAX_APK_BYTES)?;
+        if self.bytes != data.len() as u64 || content_hash(&data) != self.sha256 {
+            return Err("Содержимое APK изменилось во время чтения.".into());
+        }
+        Ok(data)
+    }
     pub fn delete(&self, store: &ProjectStore) -> Result<()> {
         let _lock = BUILD_LOCK.lock().map_err(|_| "Сборка прервана")?;
         let dir = archive(store, &self.project)?.join(self.code.to_string());
@@ -454,6 +463,7 @@ mod tests {
         assert_eq!(a.version, "2.1.0");
         assert_eq!(a.package, "org.example.testapp");
         let path = a.verified_path(&s).unwrap();
+        assert_eq!(a.verified_bytes(&s).unwrap(), fs::read(&path).unwrap());
         let mut parsed = apk::Apk::open(&path).unwrap();
         assert!(!parsed.contains("assets/.env"));
         assert!(parsed.contains("resources.arsc"));

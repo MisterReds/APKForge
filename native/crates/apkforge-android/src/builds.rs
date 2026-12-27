@@ -293,16 +293,8 @@ impl ForgeApp {
                 });
                 #[cfg(all(target_os = "android", feature = "qwen-agent"))]
                 if design::action(ui, "Опубликовать на GitHub", false).clicked() {
-                    match current.verified_path(&store) {
-                        Ok(path) => self.publisher.start(
-                            &self.private_root,
-                            &project.id,
-                            &project.name,
-                            &path,
-                            &current.version,
-                        ),
-                        Err(e) => self.status = format!("Проверка APK не пройдена. {e}"),
-                    }
+                    self.publisher
+                        .start(&self.private_root, &project.name, current.clone());
                 }
                 ui.collapsing("Подпись и контрольная сумма", |ui| {
                     ui.small("SHA-256 файла");
