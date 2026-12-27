@@ -517,6 +517,11 @@ impl ProjectStore {
         self.create_project(name, kind, true)
     }
 
+    /// Empty destination for an already validated restore in a staging store.
+    pub fn create_empty(&self, name: &str, kind: ProjectKind) -> io::Result<ProjectInfo> {
+        self.create_project(name, kind, false)
+    }
+
     fn create_project(
         &self,
         name: &str,

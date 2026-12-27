@@ -3,13 +3,10 @@
 //! Keys are created in app-private storage and used only for that project.
 use apk::sign::{Signer, SigningIdentity};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path, sync::Mutex};
 use zeroize::Zeroizing;
 
-#[derive(Debug)]
+static IDENTITY: Mutex<()> = Mutex::new(());
 pub struct ProjectSigningKey {
     pub private_pkcs8: Zeroizing<Vec<u8>>,
     pub certificate_der: Vec<u8>,
@@ -26,92 +23,134 @@ impl ProjectSigningKey {
     }
 }
 
-/// Create one signing identity per user project, encrypted storage to be added.
-/// The directory should be app-private (the Android OS enforces app sandbox).
-/// Never replace an existing key; otherwise updates to user-built APKs fail.
-pub fn load_or_create(
-    base: impl AsRef<Path>,
-    project_id: &str,
-) -> Result<ProjectSigningKey, Box<dyn std::error::Error>> {
-    if project_id.len() < 4
-        || project_id.len() > 80
+fn check_dir(base: &Path, project_id: &str) -> io::Result<()> {
+    if !(4..=80).contains(&project_id.len())
         || !project_id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
-        return Err(bad("invalid project ID").into());
+        return Err(bad("invalid project ID"));
     }
-    let base = base.as_ref();
     fs::create_dir_all(base)?;
-    if fs::symlink_metadata(base)?.file_type().is_symlink() {
-        return Err(bad("signing key directory is a symlink").into());
+    if !fs::symlink_metadata(base)?.is_dir() {
+        return Err(bad("signing key directory is not a directory"));
     }
+    Ok(())
+}
+fn exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_file() && info.len() > 0 && info.len() <= 8192 => Ok(true),
+        Ok(_) => Err(bad("invalid signing identity file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+fn read_key(base: &Path, project_id: &str) -> crate::releases::Result<Option<ProjectSigningKey>> {
+    check_dir(base, project_id)?;
     let key = base.join(format!("{project_id}.pk8"));
     let cert = base.join(format!("{project_id}.der"));
-    if key.exists() || cert.exists() {
-        if !key.is_file() || !cert.is_file() {
-            return Err(bad("incomplete project signing identity").into());
-        }
-        if fs::symlink_metadata(&key)?.file_type().is_symlink()
-            || fs::symlink_metadata(&cert)?.file_type().is_symlink()
-        {
-            return Err(bad("project signing identity is a symlink").into());
-        }
-        let pk = fs::read(&key)?;
-        let der = fs::read(&cert)?;
-        if pk.len() > 8192 || der.len() > 8192 {
-            return Err(bad("oversized signing identity").into());
-        }
-        return ProjectSigningKey {
-            private_pkcs8: Zeroizing::new(pk),
+    let found = (exists(&key)?, exists(&cert)?);
+    if found == (false, false) {
+        return Ok(None);
+    }
+    if found != (true, true) {
+        return Err(bad("incomplete project signing identity").into());
+    }
+    let pk = Zeroizing::new(crate::releases::read(&key, 8192)?);
+    let der = crate::releases::read(&cert, 8192)?;
+    Ok(Some(
+        ProjectSigningKey {
+            private_pkcs8: pk,
             certificate_der: der,
         }
-        .verified();
+        .verified()?,
+    ))
+}
+fn store_key(base: &Path, id: &str, key: &ProjectSigningKey) -> io::Result<()> {
+    use std::io::Write;
+    check_dir(base, id)?;
+    let private = base.join(format!("{id}.pk8"));
+    let public = base.join(format!("{id}.der"));
+    // The temporary directory is exclusively ours. Links are installed
+    // without replacing an existing key, even if another process races us.
+    let stage = base.join(format!(
+        ".keys-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos()
+    ));
+    fs::create_dir(&stage)?;
+    let result = (|| {
+        let stage_key = stage.join("private");
+        let stage_cert = stage.join("certificate");
+        for (path, data) in [
+            (&stage_key, key.private_pkcs8.as_slice()),
+            (&stage_cert, key.certificate_der.as_slice()),
+        ] {
+            let mut options = fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut f = options.open(path)?;
+            f.write_all(data)?;
+            f.sync_all()?;
+        }
+        fs::hard_link(&stage_key, &private)?;
+        if let Err(e) = fs::hard_link(&stage_cert, &public) {
+            let _ = fs::remove_file(private);
+            return Err(e);
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(stage);
+    result
+}
+
+/// Keep v1 project identifiers and never replace a signing key.
+pub fn load_or_create(
+    base: impl AsRef<Path>,
+    project_id: &str,
+) -> crate::releases::Result<ProjectSigningKey> {
+    let _guard = IDENTITY.lock().map_err(|_| "Подготовка ключа прервана.")?;
+    let base = base.as_ref();
+    if let Some(existing) = read_key(base, project_id)? {
+        return Ok(existing);
     }
     let CertifiedKey {
         cert: certificate,
         signing_key,
     } = generate_simple_self_signed(vec![format!("{project_id}.apkforge.local")])?;
-    let priv_der = Zeroizing::new(signing_key.serialize_der());
-    let cert_der = certificate.der().to_vec();
-    let _ = SigningIdentity::from_der(&priv_der, &cert_der)?;
-    // Temporary files are exclusive and permission-restricted.
-    let key_temp = PathBuf::from(format!("{}.partial-{}", key.display(), std::process::id()));
-    let cert_temp = PathBuf::from(format!("{}.partial-{}", cert.display(), std::process::id()));
-    let result = (|| -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&key_temp)?;
-            use std::io::Write;
-            f.write_all(&priv_der)?;
-            f.sync_all()?;
-        }
-        #[cfg(not(unix))]
-        {
-            fs::write(&key_temp, &*priv_der)?;
-        }
-        fs::write(&cert_temp, &cert_der)?;
-        fs::rename(&key_temp, &key)?;
-        fs::rename(&cert_temp, &cert)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&key_temp);
-        let _ = fs::remove_file(&cert_temp);
-        // If only the private key was moved, do not let next run regenerate a
-        // different identity; it will see incomplete identity and fail closed.
+    let key = ProjectSigningKey {
+        private_pkcs8: Zeroizing::new(signing_key.serialize_der()),
+        certificate_der: certificate.der().to_vec(),
     }
-    result?;
-    ProjectSigningKey {
-        private_pkcs8: priv_der,
-        certificate_der: cert_der,
+    .verified()?;
+    store_key(base, project_id, &key)?;
+    Ok(key)
+}
+pub(crate) fn existing(
+    base: &Path,
+    id: &str,
+) -> crate::releases::Result<Option<ProjectSigningKey>> {
+    let _guard = IDENTITY.lock().map_err(|_| "Ошибка ключа")?;
+    read_key(base, id)
+}
+pub(crate) fn install_restored(
+    base: &Path,
+    id: &str,
+    key: ProjectSigningKey,
+) -> crate::releases::Result<()> {
+    let _guard = IDENTITY.lock().map_err(|_| "Ошибка ключа")?;
+    if read_key(base, id)?.is_some() {
+        return Err("Этот проект уже подписан".into());
     }
-    .verified()
+    store_key(base, id, &key.verified()?)?;
+    Ok(())
 }
 
 /// Convenience method for a single output APK signed with a project-scoped

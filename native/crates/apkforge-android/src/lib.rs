@@ -18,6 +18,8 @@ mod android_proot;
     any(feature = "native-html-build", feature = "android-bridge-check")
 ))]
 mod android_share;
+#[cfg(all(target_os = "android", feature = "native-html-build"))]
+mod backup;
 #[cfg(target_os = "android")]
 mod clipboard;
 mod design;
@@ -159,6 +161,8 @@ pub struct ForgeApp {
     #[cfg(feature = "native-html-build")]
     shelf: builds::Shelf,
     #[cfg(all(target_os = "android", feature = "native-html-build"))]
+    backup: Option<backup::Dialog>,
+    #[cfg(all(target_os = "android", feature = "native-html-build"))]
     native_build: Option<std::sync::mpsc::Receiver<NativeBuildResult>>,
     #[cfg(all(target_os = "android", feature = "native-html-build"))]
     confirm_native_build: Option<(String, bool)>,
@@ -226,6 +230,8 @@ impl ForgeApp {
             private_root: root,
             #[cfg(feature = "native-html-build")]
             shelf: Default::default(),
+            #[cfg(all(target_os = "android", feature = "native-html-build"))]
+            backup: None,
             #[cfg(all(target_os = "android", feature = "native-html-build"))]
             native_build: None,
             #[cfg(all(target_os = "android", feature = "native-html-build"))]
@@ -440,8 +446,9 @@ impl ForgeApp {
             }
         }
         ui.add_space(4.);
-        ui.collapsing("Как импортировать ZIP", |ui| {
+        ui.collapsing("Импорт и резервные копии", |ui| {
             design::hint(ui,"В файловом менеджере выдели ZIP и выбери «Поделиться» → APKForge. Нужен index.html или Cargo.toml в корне или в одной общей папке. Подойдут ZIP с GitHub.");
+            design::hint(ui,"Обычный ZIP содержит исходники. Для переноса с ключом выбери «Сборка» → «Резервная копия с ключом». Чтобы восстановить защищённую копию, отправь её через «Поделиться» в APKForge.");
         });
     }
 
@@ -721,6 +728,8 @@ impl ForgeApp {
                 }
             }
             self.render_shelf(ui, &project);
+            #[cfg(target_os = "android")]
+            self.backup_button(ui, &project);
         }
         #[cfg(not(feature = "native-html-build"))]
         ui.label(
@@ -1168,6 +1177,11 @@ impl eframe::App for ForgeApp {
         #[cfg(all(target_os = "android", feature = "native-html-build"))]
         if let Some(receiver) = &self.imported_asset {
             match receiver.try_recv() {
+                Ok(Ok(Some(android_import::ImportedAsset::Backup(data)))) => {
+                    self.imported_asset = None;
+                    self.backup = Some(backup::Dialog::restore(data));
+                    self.status.clear();
+                }
                 Ok(Ok(Some(android_import::ImportedAsset::SourceProject(project)))) => {
                     self.imported_asset = None;
                     if self.dirty {
@@ -1298,6 +1312,12 @@ impl eframe::App for ForgeApp {
         nav.min.y = rect.bottom() - bottom;
         let mut main = rect.shrink2(egui::vec2(15., 0.));
         main.min.y += top + 5.;
+        #[cfg(all(target_os = "android", feature = "native-html-build"))]
+        if self.backup.is_some() {
+            main.max.y -= 10.;
+            self.backup_view(ui, main);
+            return;
+        }
         main.max.y = nav.top() - 5.;
         self.notice.draw(ui, &mut main, &self.status);
         if main.height() > 0. {

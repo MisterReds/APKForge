@@ -4,6 +4,8 @@
 //! need a DEX runtime inside the *generated app* (normally a WebView host).
 //! The IDE passes its bundled HTML template as data. Signing keys stay separate.
 #[cfg(feature = "project-keygen")]
+pub mod backup;
+#[cfg(feature = "project-keygen")]
 mod identity;
 #[cfg(feature = "project-keygen")]
 pub mod releases;

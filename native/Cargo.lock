@@ -109,6 +109,7 @@ dependencies = [
  "log",
  "time",
  "winit",
+ "zeroize",
 ]
 
 [[package]]
@@ -129,15 +130,18 @@ name = "apkforge-packager"
 version = "0.1.0"
 dependencies = [
  "apkforge-core",
+ "base64",
  "goblin",
  "png",
  "rcgen",
+ "ring",
  "rsa",
  "rust-apk",
  "serde",
  "serde_json",
  "sha2",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

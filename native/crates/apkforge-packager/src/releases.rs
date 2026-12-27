@@ -12,9 +12,9 @@ use std::{
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-static BUILD_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static BUILD_LOCK: Mutex<()> = Mutex::new(());
 pub const MAX_APK_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_CODE: u32 = 2_100_000_000;
+pub(crate) const MAX_CODE: u32 = 2_100_000_000;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BuildRecord {
@@ -104,6 +104,19 @@ pub fn settings(store: &ProjectStore, id: &str) -> Result<BuildSettings> {
         Err(e) => return Err(e.into()),
     };
     settings.validate()?;
+    let locked =
+        directory(store.workspace_root().join("project-signing"))?.join(format!("{id}.package"));
+    match read(&locked, 180) {
+        Ok(v) if v != settings.package.as_bytes() => {
+            return Err(
+                "Идентификатор приложения не совпадает с первой сборкой. Проверь резервную копию."
+                    .into(),
+            );
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     Ok(settings)
 }
 pub fn save_settings(store: &ProjectStore, id: &str, value: &BuildSettings) -> Result<()> {
@@ -390,6 +403,10 @@ pub fn build(
         if store.source_hash(id)? != expected_hash || settings(store, id)? != options {
             return Err("Во время сборки проект изменился. Повтори сборку.".into());
         }
+        atomic(
+            &root.join("project-signing").join(format!("{id}.package")),
+            options.package.as_bytes(),
+        )?;
         atomic(
             &directory(root.join("build-versions"))?.join(id),
             code.to_string().as_bytes(),

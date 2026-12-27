@@ -15,6 +15,8 @@ use winit::platform::android::activity::AndroidApp;
 /// pre-existing Debian installation remain untouched.
 pub enum ImportedAsset {
     SourceProject(ProjectInfo),
+    #[cfg(feature = "native-html-build")]
+    Backup(Vec<u8>),
     DebianInstalled(InstallReport),
 }
 /// Only initial ACTION_SEND and ACTION_VIEW content-URI intents are handled.
@@ -171,6 +173,10 @@ pub fn import_initial_shared_asset(
         if signature.starts_with(b"PK\x03\x04") {
             if compressed > 16 * 1024 * 1024 {
                 return Err("ZIP size exceeds 16 MiB".into());
+            }
+            #[cfg(feature = "native-html-build")]
+            if let Some(encrypted) = apkforge_packager::backup::read_if_backup(&archive)? {
+                return Ok(ImportedAsset::Backup(encrypted));
             }
             let store = ProjectStore::open(root)?;
             Ok(ImportedAsset::SourceProject(import_source_zip(

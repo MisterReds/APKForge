@@ -10,6 +10,9 @@ publish = false
 apk = { package = "rust-apk", version = "=1.0.0", default-features = false }
 apkforge-core = { path = "../apkforge-core" }
 zeroize = "1"
+ring = { version="=0.17.14", optional=true }
+base64 = { version="0.23", optional=true }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional=true }
 serde = {version = "1",features = ["derive"]}
 serde_json="1"
 sha2="0.11"
@@ -23,6 +26,6 @@ rsa = { version = "=0.10.0", features = ["pkcs1v15"] }
 [features]
 default = []
 # Android CI provides NDK's clang for the ring crypto backend.
-project-keygen = ["dep:rcgen"]
+project-keygen = ["dep:rcgen","dep:ring","dep:base64","dep:zip"]
 
 [dev-dependencies]
