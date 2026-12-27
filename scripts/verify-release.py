@@ -1,0 +1,109 @@
+"""Verify the signed public APK, including its actual packaged ARM64 dependencies."""
+import argparse
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'native/crates/apkforge-android'
+PACKAGE = 'org.apkforge.mobile.preview'
+ABI = 'arm64-v8a'
+ANDROID = '{http://schemas.android.com/apk/res/android}'
+SYSTEM = {
+    'libc.so', 'libdl.so', 'libm.so', 'liblog.so', 'libandroid.so', 'libz.so',
+    'libGLESv2.so', 'libEGL.so', 'libGLESv3.so', 'libjnigraphics.so',
+}
+TOOLS = {
+    'libapkforge_android.so', 'libcodex.so', 'libquickjs.so', 'librustc.so',
+    'libnode.so', 'liblld.so', 'libLLVM.so', 'libapkproot.so', 'libapkprootloader.so',
+}
+ASSETS = {'assets/rust-arm64.tar.gz', 'assets/qwen-code.tar.gz'}
+
+
+def check(ok, error):
+    if not ok:
+        raise ValueError(error)
+
+
+def run(*cmd):
+    return subprocess.check_output(cmd, text=True, env={**os.environ, 'LC_ALL': 'C'})
+
+
+def verify_library(archive, member, libs):
+    name = Path(member).name
+    check(re.fullmatch(r'lib[^/]+\.so', name) and member == f'lib/{ABI}/{name}',
+          f'Unexpected ABI or library path in {member}')
+    # Inspect the packaged copy, after SONAME/RUNPATH processing and ZIP compression.
+    with tempfile.NamedTemporaryFile() as tmp, archive.open(member) as src:
+        shutil.copyfileobj(src, tmp, 1024 * 1024)
+        tmp.flush()
+        elf = run('readelf', '-W', '-h', '-l', '-d', tmp.name)
+    check('ELF64' in elf and 'AArch64' in elf, f'Wrong architecture in {member}')
+    loads = [line.split() for line in elf.splitlines() if line.strip().startswith('LOAD ')]
+    check(loads, f'No ELF load segments in {name}')
+    for load in loads:
+        check(int(load[-1], 0) >= 16384 and (int(load[1], 0) - int(load[2], 0)) % 16384 == 0,
+              f'Incompatible 16 KiB alignment in {name}')
+    check('/data/data/com.termux' not in elf, f'Unrelocated library in {name}')
+    needed = set(re.findall(r'\(NEEDED\).*?\[(.*?)\]', elf))
+    missing = needed - libs - SYSTEM
+    check(not missing, f'Missing dependencies for {name}: {sorted(missing)}')
+
+
+def verify(apk):
+    tools = Path(os.environ['ANDROID_BUILD_TOOLS'])
+    expected = (ROOT / 'docs/preview-cert.sha256').read_text().strip()
+    version = tomllib.loads((APP / 'Cargo.toml').read_text())['package']['version']
+    code = ET.parse(APP / 'AndroidManifest.xml').getroot().get(ANDROID + 'versionCode')
+    signing = run(tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk)
+    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', signing, re.M)
+    check(certs == [expected], 'Unexpected signing certificate')
+    check(re.search(r'Verified using v[23] scheme .*: true', signing), 'Missing APK v2/v3 signature')
+    info = run(tools / 'aapt', 'dump', 'badging', apk)
+    check(f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'" in info,
+          'Package, build number or version mismatch')
+    check(f"native-code: '{ABI}'" in info, 'Missing ARM64 native code')
+    check("launchable-activity: name='android.app.NativeActivity'" in info, 'Wrong activity')
+    check("application-label:'APKForge'" in info, 'Wrong label')
+    check('application-debuggable' not in info, 'Debug build')
+    for setting in ("sdkVersion:'26'", "targetSdkVersion:'35'"):
+        check(setting in info, f'Unexpected SDK, expected {setting}')
+    tree = run(tools / 'aapt', 'dump', 'xmltree', apk, 'AndroidManifest.xml')
+    for attr, value in [('hasCode', '0'), ('allowBackup', '0'), ('extractNativeLibs', 'ffffffff')]:
+        check(re.search(rf'android:{attr}\(.*?\)=\(type 0x12\)0x{value}$', tree, re.M),
+              f'Unexpected {attr} in merged manifest')
+    run(tools / 'zipalign', '-c', '4', apk)
+    with zipfile.ZipFile(apk) as archive:
+        entries = archive.namelist()
+        check(len(entries) == len(set(entries)), 'Duplicate archive entries')
+        check(ASSETS.issubset(entries), 'Missing compiler or Qwen assets')
+        for item in entries:
+            check(not item.startswith('/') and '..' not in Path(item).parts, 'Invalid APK path')
+            check(not re.match(r'^classes\d*\.dex$', item), 'Unexpected host DEX')
+            check(not item.lower().endswith(('.pk8', '.p12', '.jks', '.keystore', '.pass')),
+                  'Signing material in APK')
+        members = [item for item in entries if item.startswith('lib/') and not item.endswith('/')]
+        libs = {Path(item).name for item in members}
+        check(TOOLS.issubset(libs), f'Missing tools: {sorted(TOOLS - libs)}')
+        errors = []
+        for member in members:
+            try:
+                verify_library(archive, member, libs)
+            except ValueError as error:
+                errors.append(str(error))
+        check(not errors, '\n'.join(errors))
+        check(archive.testzip() is None, 'Invalid ZIP CRC')
+    print(f'Verified {PACKAGE} {version} ({code}), {len(members)} ARM64 ELF files, 16 KiB alignment')
+    print('Certificate SHA-256', expected)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk', type=Path)
+    verify(parser.parse_args().apk)

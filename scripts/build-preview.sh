@@ -47,7 +47,8 @@ python3 "$root/scripts/codex-android.py" "$stage"
 python3 "$root/scripts/android-libnames.py" "$stage/lib/arm64-v8a"
 cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_android.so" "$stage/lib/arm64-v8a/"
 cd "$stage"
-zip -q -6 unsigned.apk lib/arm64-v8a/*.so
+# These are staging copies. Drop them as soon as they are in the ZIP.
+zip -q -m -6 unsigned.apk lib/arm64-v8a/*.so
 "$tools/zipalign" -f 4 unsigned.apk aligned.apk
 for file in libapkforge_android libcodex libquickjs librustc libLLVM liblld libnode libafiuc libafidata libafi18n libasqlite libcares; do
     unzip -Z1 aligned.apk "lib/arm64-v8a/$file.so" >/dev/null
@@ -62,5 +63,6 @@ grep -F "native-code: 'arm64-v8a'" badging
 "$tools/apksigner" verify --verbose --print-certs signed.apk >signature
 grep -F "Signer #1 certificate SHA-256 digest: $(cat "$root/docs/preview-cert.sha256")" signature
 out="$root/dist/APKForge-$version-arm64-v8a.apk"
-cp signed.apk "$out"
+python3 "$root/scripts/verify-release.py" signed.apk
+mv signed.apk "$out"
 sha256sum "$out"

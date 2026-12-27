@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 root=Path(sys.argv[1])
-for name in ("libcodex.so","libcrypto4.so","libssl4.so"):
+for name in ("libcodex.so","libcrypto4.so","libssl4.so","libandroid-shmem.so","libtalloc.so"):
     path=root/name
     sections=subprocess.check_output(["readelf","-SW",path], text=True)
     entry=next(s for s in sections.splitlines() if " .dynstr " in s)
@@ -13,8 +13,11 @@ for name in ("libcodex.so","libcrypto4.so","libssl4.so"):
         f.seek(offset)
         table=f.read(size)
         for old,new in [(b"/data/data/com.termux/files/usr/lib",b"$ORIGIN"),
-                        (b"libcrypto.so.4",b"libcrypto4.so"),(b"libssl.so.4",b"libssl4.so")]:
+                        (b"libcrypto.so.4",b"libcrypto4.so"),(b"libssl.so.4",b"libssl4.so"),
+                        (b"libtalloc.so.2",b"libtalloc.so")]:
             table=table.replace(old+b"\0",new.ljust(len(old),b"\0")+b"\0")
+        if len(table) != size:
+            raise RuntimeError("Changed ELF string table size")
         f.seek(offset)
         f.write(table)
     dynamic=subprocess.check_output(["readelf","-d",path], text=True)
