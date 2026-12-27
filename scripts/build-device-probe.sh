@@ -14,14 +14,16 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 --remap-path-prefix=$HOME=/build"
 # Online QA explicitly exercises the same InstallPlan as the Linux tab.
 # The offline fixture never downloads data or shares a rootfs with this mode.
-if [[ $# == 1 && $1 == --download-debian ]]; then
+if [[ $# == 1 && $1 == --codex-local ]]; then
+    mode=codex
+elif [[ $# == 1 && $1 == --download-debian ]]; then
     mode=download
 elif [[ $# == 0 ]]; then
     mode=import
     archive="$(realpath "${APKFORGE_TEST_DEBIAN:?Specify the pinned legacy Debian ARM64 base archive}")"
     echo "ea47ac738292fa96cfad2a7a8cafc254a213747a92acacb23a12266edc9fd620  $archive" | sha256sum -c -
 else
-    echo 'Usage: build-device-probe.sh [--download-debian]' >&2
+    echo 'Usage: build-device-probe.sh [--download-debian|--codex-local]' >&2
     exit 2
 fi
 stage=$(mktemp -d)
@@ -35,7 +37,11 @@ if [[ ! -e "$sign/probe.p12" && ! -e "$sign/probe.pass" ]]; then
 fi
 cargo build -j2 --profile preview --locked --target aarch64-linux-android --lib -p apkforge-android --features native-html-build,qwen-agent,device-probe
 sed -e 's/package="org.apkforge.mobile"/package="org.apkforge.mobile.verify"/' -e 's/android:label="APKForge AI"/android:label="APKForge QA"/g' "$app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
-if [[ $mode == download ]]; then
+if [[ $mode == codex ]]; then
+    echo 'Use an in-process loopback provider with a fixed response' > "$stage/assets/qa-codex-local"
+    python3 "$root/scripts/codex-android.py" "$stage"
+    out="$root/dist/device-probe-codex.apk"
+elif [[ $mode == download ]]; then
     echo 'Run the Debian installer on the QA device' > "$stage/assets/qa-download-debian"
     out="$root/dist/device-probe-download.apk"
 else
@@ -44,6 +50,10 @@ else
 fi
 "$tools/aapt2" link -I "$sdk" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets" -o "$stage/unsigned.apk"
 cp "$app"/runtime-libs/arm64-v8a/*.so "$stage/lib/arm64-v8a/"
+# Preserve the same SONAMEs and RUNPATHs as in the published APK.
+lib_options=()
+if [[ $mode != codex ]]; then lib_options+=(--proot-only); fi
+python3 "$root/scripts/android-libnames.py" "$stage/lib/arm64-v8a" "${lib_options[@]}"
 cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_android.so" "$stage/lib/arm64-v8a/"
 cd "$stage"
 zip -q -1 unsigned.apk lib/arm64-v8a/*.so

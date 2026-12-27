@@ -1,5 +1,7 @@
 //! Isolated integration test for API 35+ application UIDs. The release build
 //! never enables this feature or bundles the Debian test asset.
+#[cfg(feature = "qwen-agent")]
+mod codex;
 use super::{ForgeApp, ProjectKind, releases};
 use std::{fs, io, path::PathBuf, time::Duration};
 use winit::platform::android::activity::{AndroidApp, MainEvent, PollEvent};
@@ -56,6 +58,12 @@ fn exercise(activity: AndroidApp, root: PathBuf) -> releases::Result<()> {
         fs::metadata(verified)?.len(),
         record.code
     );
+    #[cfg(feature = "qwen-agent")]
+    if activity.asset_manager().open(c"qa-codex-local").is_some() {
+        codex::run(&app, &p.id, &record)?;
+        log::info!("AF_PROBE PASS");
+        return Ok(());
+    }
     let online = activity
         .asset_manager()
         .open(c"qa-download-debian")

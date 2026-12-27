@@ -3,8 +3,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[2] == "--proot-only"):
+    raise SystemExit("usage: android-libnames.py LIB_DIRECTORY [--proot-only]")
 root=Path(sys.argv[1])
-for name in ("libcodex.so","libcrypto4.so","libssl4.so","libandroid-shmem.so","libtalloc.so"):
+names = ["libandroid-shmem.so", "libtalloc.so"]
+if len(sys.argv) == 2:
+    names += ["libcodex.so", "libcrypto4.so", "libssl4.so"]
+for name in names:
     path=root/name
     sections=subprocess.check_output(["readelf","-SW",path], text=True)
     entry=next(s for s in sections.splitlines() if " .dynstr " in s)

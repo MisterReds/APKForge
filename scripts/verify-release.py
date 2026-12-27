@@ -1,5 +1,6 @@
 """Verify the signed public APK, including its actual packaged ARM64 dependencies."""
 import argparse
+import hashlib
 from pathlib import Path
 import os
 import re
@@ -97,7 +98,31 @@ def verify_entries(entries):
               'Signing material in APK')
 
 
-def verify(apk):
+PROOT = {'libapkproot.so', 'libapkprootloader.so', 'libandroid-shmem.so', 'libtalloc.so'}
+CODEX = {'libcodex.so', 'libssl4.so', 'libcrypto4.so'}
+
+
+def compare_probe(public, probe):
+    """Compare final, relocated tools. The QA entry point itself is different."""
+    entries = probe.namelist()
+    check(len(set(entries)) == len(entries), 'Duplicate probe entries')
+    modes = [n for n in entries if n.startswith('assets/qa-')]
+    check(len(modes) == 1 and modes[0] in {
+        'assets/qa-download-debian', 'assets/qa-debian.gz', 'assets/qa-codex-local'
+    }, 'Unknown or conflicting QA modes')
+    libs = PROOT | CODEX if modes[0] == 'assets/qa-codex-local' else PROOT
+    members = {f'lib/{ABI}/{name}' for name in libs}
+    check({n for n in entries if n.endswith('.so')} ==
+          members | {f'lib/{ABI}/libapkforge_android.so'}, 'Unexpected probe libraries')
+    for name in sorted(members):
+        check(public.getinfo(name).file_size == probe.getinfo(name).file_size,
+              f'Probe size differs for {name}')
+        with public.open(name) as left, probe.open(name) as right:
+            check(hashlib.file_digest(left, 'sha256').digest() ==
+                  hashlib.file_digest(right, 'sha256').digest(), f'Probe differs for {name}')
+
+
+def verify(apk, probes=()):
     tools = Path(os.environ['ANDROID_BUILD_TOOLS'])
     expected = (ROOT / 'docs/preview-cert.sha256').read_text().strip()
     version = tomllib.loads((APP / 'Cargo.toml').read_text())['package']['version']
@@ -134,9 +159,23 @@ def verify(apk):
         check(archive.testzip() is None, 'Invalid ZIP CRC')
     print(f'Verified {PACKAGE} {version} ({code}), {len(members)} ARM64 ELF files, 16 KiB alignment')
     print('Certificate SHA-256', expected)
+    for path in probes:
+        signing = run(tools / 'apksigner', 'verify', '--verbose', '--print-certs', path)
+        certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', signing, re.M)
+        check(len(certs) == 1 and expected not in certs, 'Probe must have a separate signing key')
+        verify_signer(signing, certs[0])
+        info = run(tools / 'aapt', 'dump', 'badging', path)
+        check(f"package: name='org.apkforge.mobile.verify' versionCode='{code}'" in info
+              and "targetSdkVersion:'35'" in info, 'Unexpected probe identity or target SDK')
+        with zipfile.ZipFile(apk) as public, zipfile.ZipFile(path) as probe:
+            compare_probe(public, probe)
+        print(f'Isolated probe {path.name} matches the public native tools')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk', type=Path)
-    verify(parser.parse_args().apk)
+    parser.add_argument('--probe', type=Path, action='append', default=[],
+                        help='Also compare tools and signing isolation in this device probe')
+    args = parser.parse_args()
+    verify(args.apk, args.probe)
