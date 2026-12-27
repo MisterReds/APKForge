@@ -49,10 +49,11 @@ cp "${CARGO_TARGET_DIR:-target}/aarch64-linux-android/preview/libapkforge_androi
 cd "$stage"
 zip -q -6 unsigned.apk lib/arm64-v8a/*.so
 "$tools/zipalign" -f 4 unsigned.apk aligned.apk
-for file in libapkforge_android libcodex libquickjs librustc libLLVM liblld; do
+for file in libapkforge_android libcodex libquickjs librustc libLLVM liblld libnode libafiuc libafidata libafi18n libasqlite libcares; do
     unzip -Z1 aligned.apk "lib/arm64-v8a/$file.so" >/dev/null
 done
 unzip -Z1 aligned.apk assets/rust-arm64.tar.gz >/dev/null
+unzip -Z1 aligned.apk assets/qwen-code.tar.gz >/dev/null
 "$tools/aapt" dump badging aligned.apk >badging
 grep -F "package: name='org.apkforge.mobile.preview' " badging
 grep -F "versionName='$version'" badging

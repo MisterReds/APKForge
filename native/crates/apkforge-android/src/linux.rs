@@ -162,9 +162,12 @@ impl ForgeApp {
     pub(super) fn render_linux(&mut self, ui: &mut egui::Ui) {
         ui.heading("Инструменты");
         if self.terminal.is_some() || !self.terminal_status.is_empty() {
-            if matches!(self.cli_mode, "shell" | "debian" | "js" | "qwen" | "") {
+            if matches!(
+                self.cli_mode,
+                "shell" | "debian" | "node" | "js" | "qwen" | ""
+            ) {
                 self.console(ui);
-            } else if ui.button("Вернуться в Codex").clicked() {
+            } else if ui.button("Вернуться к агенту").clicked() {
                 self.tab = Tab::Agents;
             }
             return;

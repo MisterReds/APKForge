@@ -60,7 +60,6 @@ fn unpack(reader: impl Read, dir: &Path) -> io::Result<()> {
     if !valid_inputs(dir) {
         return Err(io::Error::other("Неполная поставка библиотек Rust"));
     }
-    fs::write(dir.join(".complete"), SDK)?;
     Ok(())
 }
 fn valid_inputs(dir: &Path) -> bool {
@@ -88,26 +87,36 @@ impl Builtin {
             && fs::read_to_string(root.join(".complete")).is_ok_and(|s| s == SDK)
     }
     pub fn install(&self, input: impl Read) -> io::Result<()> {
+        self.install_asset(SDK, 180, || self.ready(), |dir| unpack(input, dir))
+    }
+    pub(crate) fn install_asset(
+        &self,
+        name: &'static str,
+        space: u64,
+        ready: impl FnOnce() -> bool,
+        extract: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let _lock = INSTALL
             .lock()
             .map_err(|_| io::Error::other("Установка была прервана"))?;
-        if self.ready() {
+        if ready() {
             return Ok(());
         }
         safe_dir(&self.home)?;
-        require_free(&self.home, 180)?;
-        let target = self.sysroot();
-        let tmp = self.home.join(format!(".{SDK}.new"));
+        require_free(&self.home, space)?;
+        let target = self.home.join(name);
+        let tmp = self.home.join(format!(".{name}.new"));
         // Only a previously interrupted copy of the same signed asset.
         if fs::symlink_metadata(&tmp).is_ok() {
             fs::remove_dir_all(&tmp)?;
         }
         fs::create_dir(&tmp)?;
         let result = (|| {
-            unpack(input, &tmp)?;
+            extract(&tmp)?;
+            fs::write(tmp.join(".complete"), name)?;
             if fs::symlink_metadata(&target).is_ok() {
                 if !fs::symlink_metadata(&target)?.is_dir() {
-                    return Err(io::Error::other("Небезопасный путь компилятора"));
+                    return Err(io::Error::other("Небезопасный путь инструментов"));
                 }
                 fs::remove_dir_all(&target)?;
             }
@@ -119,7 +128,7 @@ impl Builtin {
         result
     }
 
-    fn command(&self, name: &str) -> io::Result<Command> {
+    pub(crate) fn command(&self, name: &str) -> io::Result<Command> {
         let exe = self.native.join(name);
         if !fs::symlink_metadata(&exe).is_ok_and(|m| m.is_file()) {
             return Err(io::Error::other(format!(

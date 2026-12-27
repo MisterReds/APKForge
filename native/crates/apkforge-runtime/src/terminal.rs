@@ -16,8 +16,83 @@ use std::{
     time::{Duration, Instant},
 };
 
+const COLS: u16 = 60;
+const ROWS: u16 = 24;
+pub use vt100::Color as TerminalColor;
+
+#[derive(Default)]
+pub struct TerminalScreen {
+    pub text: String,
+    pub spans: Vec<TerminalSpan>,
+}
+pub struct TerminalSpan {
+    pub text: String,
+    pub fg: TerminalColor,
+    pub bg: TerminalColor,
+    pub inverse: bool,
+}
+impl TerminalScreen {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    fn read(screen: &vt100::Screen) -> Self {
+        let mut frame = Self {
+            text: screen.contents(),
+            spans: Vec::new(),
+        };
+        let cursor = (!screen.hide_cursor()).then(|| screen.cursor_position());
+        let mut blank_lines = 0;
+        for row in 0..ROWS {
+            let mut spaces = 0;
+            for col in 0..COLS {
+                let Some(cell) = screen.cell(row, col) else {
+                    continue;
+                };
+                if cell.is_wide_continuation() {
+                    continue;
+                }
+                let fg = cell.fgcolor();
+                let bg = cell.bgcolor();
+                let inverse = cell.inverse() ^ (cursor == Some((row, col)));
+                let text = cell.contents();
+                if matches!(text, "" | " ") && bg == TerminalColor::Default && !inverse {
+                    spaces += 1;
+                    continue;
+                }
+                if blank_lines > 0 || spaces > 0 {
+                    frame.spans.push(TerminalSpan {
+                        text: "\n".repeat(blank_lines) + &" ".repeat(spaces),
+                        fg: TerminalColor::Default,
+                        bg: TerminalColor::Default,
+                        inverse: false,
+                    });
+                    spaces = 0;
+                    blank_lines = 0;
+                }
+                let text = if text.is_empty() { " " } else { text };
+                if let Some(prev) = frame
+                    .spans
+                    .last_mut()
+                    .filter(|s| s.fg == fg && s.bg == bg && s.inverse == inverse)
+                {
+                    prev.text.push_str(text);
+                } else {
+                    frame.spans.push(TerminalSpan {
+                        text: text.into(),
+                        fg,
+                        bg,
+                        inverse,
+                    });
+                }
+            }
+            blank_lines += 1;
+        }
+        frame
+    }
+}
+
 pub enum TerminalEvent {
-    Screen(String),
+    Screen(TerminalScreen),
     Exited(Option<i32>),
     Error(String),
 }
@@ -28,15 +103,15 @@ pub struct TerminalSession {
     worker: Option<JoinHandle<()>>,
 }
 impl TerminalSession {
-    /// Start a user-approved process with a real 80x24 PTY.
+    /// Start a user-approved process with a 60×24 mobile PTY.
     /// Use PRootConfig::prepare() to provide a PRoot command.
     /// The caller must gate access behind an explicit UI action.
     pub fn start(mut command: Command) -> io::Result<Self> {
         let mut master_fd = -1;
         let mut slave_fd = -1;
         let mut winsize = libc::winsize {
-            ws_row: 24,
-            ws_col: 100,
+            ws_row: ROWS,
+            ws_col: COLS,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
@@ -72,13 +147,13 @@ impl TerminalSession {
                 Ok(())
             });
         }
-        let child = command.spawn()?;
         // Do not block worker on PTY when there is no output.
         let fd = master.as_raw_fd();
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
             return Err(io::Error::last_os_error());
         }
+        let child = command.spawn()?;
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (events_tx, events_rx) = mpsc::sync_channel::<TerminalEvent>(3);
@@ -95,14 +170,15 @@ impl TerminalSession {
     /// Send a line to the PTY; the terminal line discipline handles echo.
     /// No shell fragments are assembled by APKForge: the user types the line.
     pub fn send_line(&self, line: &str) -> io::Result<()> {
-        if line.len() > 4096 || line.contains('\0') {
+        if line.len() > 4096 || line.chars().any(char::is_control) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "terminal input too long or contains NUL",
+                "Отправь одну строку до 4096 байт без управляющих символов.",
             ));
         }
         let mut bytes = line.as_bytes().to_vec();
-        bytes.push(b'\n');
+        // The TTY maps CR to NL in cooked mode. Full-screen programs expect CR.
+        bytes.push(b'\r');
         self.send_bytes(&bytes)
     }
     pub fn send_interrupt(&self) -> io::Result<()> {
@@ -138,8 +214,8 @@ fn worker_loop(
     events: SyncSender<TerminalEvent>,
 ) {
     let mut parser = vt100::Parser::new(
-        std::num::NonZeroU16::new(24).unwrap(),
-        std::num::NonZeroU16::new(100).unwrap(),
+        std::num::NonZeroU16::new(ROWS).unwrap(),
+        std::num::NonZeroU16::new(COLS).unwrap(),
         200,
     );
     let mut buffer = [0u8; 16 * 1024];
@@ -175,9 +251,9 @@ fn worker_loop(
             }
         }
         if changed && latest.elapsed() >= Duration::from_millis(80) {
-            // The screen is bounded to 24 x 100 cells, even if a command
+            // The screen is bounded to 24 x 60 cells, even if a command
             // continuously produces unbounded output.
-            let screen = parser.screen().contents();
+            let screen = TerminalScreen::read(parser.screen());
             changed = events.try_send(TerminalEvent::Screen(screen)).is_err();
             latest = Instant::now();
         }
@@ -195,9 +271,15 @@ fn worker_loop(
         thread::sleep(Duration::from_millis(45));
     }
     if changed {
-        let _ = events.try_send(TerminalEvent::Screen(parser.screen().contents()));
+        let _ = events.try_send(TerminalEvent::Screen(TerminalScreen::read(parser.screen())));
     }
     if child.try_wait().ok().flatten().is_none() {
+        // Process has its own session. Close the controlling terminal to
+        // interrupt any foreground job and terminate remaining session leader.
+        let pid = child.id() as libc::pid_t;
+        unsafe {
+            libc::kill(-pid, libc::SIGHUP);
+        }
         let _ = child.kill();
     }
     if let Ok(status) = child.wait() {
@@ -223,17 +305,41 @@ mod tests {
         let started = Instant::now();
         let mut screen = String::new();
         while started.elapsed() < Duration::from_secs(3) {
-            if let Some(event) = term.try_event() {
-                if let TerminalEvent::Screen(text) = event {
-                    screen = text;
-                    if screen.contains("PTY-hello") {
-                        break;
-                    }
+            if let Some(TerminalEvent::Screen(text)) = term.try_event() {
+                screen = text.text;
+                if screen.contains("PTY-hello") {
+                    break;
                 }
             }
             thread::sleep(Duration::from_millis(50));
         }
         assert!(screen.contains("PTY-hello"), "screen={screen:?}");
         assert!(term.send_line(&"a".repeat(5000)).is_err());
+        assert!(term.send_line("two\ncommands").is_err());
+    }
+    #[test]
+    fn raw_enter_and_selection_survive_a_mobile_pty() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", r#"stty raw -echo; printf '\033[7mReady\033[0m'; test "$(dd bs=1 count=1 2>/dev/null|od -An -tu1|tr -d ' ')" = 13 && printf 'Accepted'"#]);
+        let term = TerminalSession::start(cmd).unwrap();
+        let start = Instant::now();
+        let mut sent = false;
+        while start.elapsed() < Duration::from_secs(6) {
+            if let Some(TerminalEvent::Screen(frame)) = term.try_event() {
+                if !sent
+                    && frame
+                        .spans
+                        .iter()
+                        .any(|s| s.inverse && s.text.trim() == "Ready")
+                {
+                    term.send_line("").unwrap();
+                    sent = true;
+                } else if frame.text.contains("Accepted") {
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        panic!("no selected menu item or wrong key");
     }
 }

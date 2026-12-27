@@ -29,6 +29,7 @@ pub(super) fn unpack(app: &AndroidApp, tools: &Builtin) -> Result<(), String> {
 
 #[derive(Default)]
 pub(super) struct Tools {
+    pub(super) qwen_start: Option<Receiver<Result<std::process::Command, String>>>,
     receiver: Option<Receiver<(bool, String)>>,
     lines: Vec<(bool, String)>,
     script: String,
@@ -51,11 +52,14 @@ impl ForgeApp {
                 _ => ui.ctx().request_repaint_after(Duration::from_millis(225)),
             }
         }
-        let mut open_js = false;
+        let mut open = None;
         design::card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             design::section(ui, "Встроенные инструменты");
-            design::hint(ui, "Rust, LLD и QuickJS входят в APK. Работают офлайн.");
+            design::hint(
+                ui,
+                "Rust, LLD, QuickJS и Node.js входят в APK и работают офлайн.",
+            );
             for (ok, line) in &model.lines {
                 ui.colored_label(
                     if *ok {
@@ -98,11 +102,15 @@ impl ForgeApp {
                         Ok(result) => report(false, format!("QuickJS · {result}")),
                         Err(e) => report(false, format!("QuickJS · {e}")),
                     }
-                    for (label, result) in [
-                        ("LLD", tools.linker_version()),
-                        ("Rust", tools.rust_version()),
+                    for (label, probe) in [
+                        (
+                            "Node.js",
+                            Builtin::node_version as fn(&Builtin) -> std::io::Result<String>,
+                        ),
+                        ("LLD", Builtin::linker_version),
+                        ("Rust", Builtin::rust_version),
                     ] {
-                        match result {
+                        match probe(&tools) {
                             Ok(version) => {
                                 report(true, version.split(" (").next().unwrap_or(&version).into())
                             }
@@ -119,6 +127,14 @@ impl ForgeApp {
                     );
                 });
             }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Консоль Node.js").clicked() {
+                    open = Some("node");
+                }
+                if ui.button("Консоль QuickJS").clicked() {
+                    open = Some("js");
+                }
+            });
             ui.collapsing("Выполнить JavaScript", |ui| {
                 ui.add(
                     egui::TextEdit::multiline(&mut model.script)
@@ -154,9 +170,6 @@ impl ForgeApp {
                             ctx.request_repaint();
                         });
                     }
-                    if ui.button("Консоль JS").clicked() {
-                        open_js = true;
-                    }
                 });
                 if let Some(rx) = &model.quick {
                     match rx.try_recv() {
@@ -182,8 +195,8 @@ impl ForgeApp {
                 }
             });
         });
-        if open_js {
-            self.begin_local("js");
+        if let Some(mode) = open {
+            self.begin_local(mode);
         }
     }
 }

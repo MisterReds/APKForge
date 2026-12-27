@@ -14,7 +14,7 @@ version = next(p['version'] for p in meta['packages'] if p['name']=='apkforge-an
 out = repo/'dist'/f'APKForge-{version}-notices.zip'
 out.parent.mkdir(exist_ok=True)
 with ZipFile(out,'w',compression=ZIP_DEFLATED,strict_timestamps=False) as z:
-    rows = ['APKForge Preview '+version+' · Android ARM64', 'Cargo dependencies, including build tools', '']
+    rows = ['APKForge '+version+' · Android ARM64', 'Cargo dependencies, including build tools', '']
     for p in meta['packages']:
         if not p['source']:
             continue
@@ -29,4 +29,19 @@ with ZipFile(out,'w',compression=ZIP_DEFLATED,strict_timestamps=False) as z:
                     z.write(f, str(Path('crates')/crate/f.relative_to(source)))
     z.writestr('DEPENDENCIES.txt','\n'.join(rows)+'\n')
     z.write(repo/'native/crates/apkforge-android/runtime-libs/proot-LICENSE.txt','PRoot/LICENSE.txt')
+    # Include the exact notices actually packaged alongside our native tools.
+    apk = repo / 'dist' / f'APKForge-{version}-arm64-v8a.apk'
+    if apk.is_file():
+        with ZipFile(apk) as a:
+            names = [n for n in a.namelist() if n.startswith('assets/licenses/') and not n.endswith('/')]
+            if not all('assets/licenses/' + n in names for n in (
+                'codex/LICENSE', 'native-tools/Qwen-Code-LICENSE', 'native-tools/packages.json',
+                'native-tools/rust/LICENSE-MIT', 'native-tools/quickjs/LICENSE',
+                'native-tools/LICENSE-icu', 'native-tools/NDK-NOTICE',
+            )):
+                raise RuntimeError('Missing license files in APK')
+            for name in sorted(names):
+                z.writestr(name.removeprefix('assets/licenses/'), a.read(name))
+    else:
+        raise SystemExit('Build the signed APK first to include the complete toolchain notices')
 print(out.name)

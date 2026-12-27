@@ -24,7 +24,18 @@ LLVM = NDK / 'toolchains/llvm/prebuilt/linux-x86_64'
 CACHE = Path(os.environ.get('APKFORGE_DEB_CACHE', Path.home() / '.cache/apkforge-android'))
 TRIPLE = 'aarch64-linux-android'
 DRIVER = 'librustc_driver-7c55a7ac12f3acc9.so'
+QWEN = 'qwen-code-0.32.0.tgz'
+QWEN_SHA = '107a4948cccc40fc54d8ff3b1033cafe7e30e14aaf329cf460c87548d858f70f'
+NODE = {
+    'bin/node': 'libnode.so',
+    'lib/libcares.so': 'libcares.so',
+    'lib/libsqlite3.so.3.55.0': 'libasqlite.so',
+    'lib/libicudata.so.79.1': 'libafidata.so',
+    'lib/libicui18n.so.79.1': 'libafi18n.so',
+    'lib/libicuuc.so.79.1': 'libafiuc.so',
+}
 EXECUTABLES = {
+    **NODE,
     'bin/rustc': 'librustc.so',
     'lib/rustlib/' + TRIPLE + '/lib/' + DRIVER: DRIVER,
     'bin/lld': 'liblld.so',
@@ -119,7 +130,10 @@ def relocate(path):
         table = f.read(size)
         paths = rb'/data/data/com\.termux/files/usr/lib(?::/data/data/com\.termux/files/usr/lib)*\x00'
         table = re.sub(paths, lambda m: b'$ORIGIN'.ljust(len(m[0]), b'\x00'), table)
-        for old, new in [(b'libz.so.1', b'libz1.so'), (b'libzstd.so.1', b'libzstd1.so'),
+        for old, new in [(b'libcrypto.so.4', b'libcrypto4.so'),
+                         (b'libssl.so.4', b'libssl4.so'), (b'libsqlite3.so', b'libasqlite.so'),
+                         (b'libicudata.so.79', b'libafidata.so'), (b'libicui18n.so.79', b'libafi18n.so'),
+                         (b'libicuuc.so.79', b'libafiuc.so'), (b'libz.so.1', b'libz1.so'), (b'libzstd.so.1', b'libzstd1.so'),
                          (b'libxml2.so.16', b'libaxml.so'), (b'libxml2.so', b'libaxml.so')]:
             table = table.replace(old + b'\0', new.ljust(len(old), b'\0') + b'\0')
         if len(table) != size:
@@ -131,7 +145,7 @@ def relocate(path):
     if '/data/data/com.termux' in deps:
         raise RuntimeError('Unrelocated library: ' + path.name)
     for needed in re.findall(r'\(NEEDED\).*?\[(.*?)\]', deps):
-        if needed not in {'libc.so', 'libdl.so', 'libm.so', 'libaxml.so', *EXECUTABLES.values()}:
+        if needed not in {'libc.so', 'libdl.so', 'libm.so', 'libaxml.so', 'libssl4.so', 'libcrypto4.so', *EXECUTABLES.values()}:
             raise RuntimeError('Missing dependency: ' + needed)
 
 
@@ -170,6 +184,32 @@ def sysroot(prefix, assets):
                 bundle.addfile(header, f)
 
 
+def qwen(assets, notices):
+    # Distribute the original Node CLI modules and their license. Do not ship
+    # unrelated browser client files or binaries for other operating systems.
+    source = fetch('https://registry.npmjs.org/@qwen-code/qwen-code/-/' + QWEN, QWEN_SHA)
+    with tarfile.open(source, 'r:gz') as src, tarfile.open(assets / 'qwen-code.tar.gz','w:gz',compresslevel=5) as dst:
+        for item in src:
+            if not item.isfile():
+                continue
+            path = Path(item.name)
+            if len(path.parts) < 2 or path.parts[0] != 'package' or '..' in path.parts:
+                raise RuntimeError('Invalid Qwen package path')
+            if path.parts[1] in ('web-shell','opentui-assets','examples'):
+                continue
+            rel = str(path.relative_to('package'))
+            if rel == 'LICENSE':
+                (notices / 'Qwen-Code-LICENSE').write_bytes(src.extractfile(item).read())
+            elif path.suffix not in ('.js','.json','.md','.ts','.txt','.html','.wasm','.sb'):
+                raise RuntimeError('Unexpected Qwen file type: ' + rel)
+            meta = tarfile.TarInfo(rel)
+            meta.size = item.size
+            dst.addfile(meta, src.extractfile(item))
+    (notices / 'Qwen-Code-source.txt').write_text(
+        'Qwen Code CLI 0.32.0 from https://registry.npmjs.org/@qwen-code/qwen-code/-/' +
+        QWEN + '\nSHA-256 ' + QWEN_SHA + '\nCopyright 2025-2026 Qwen Code. Apache-2.0.\n')
+
+
 def main(stage):
     with tempfile.TemporaryDirectory(dir=stage) as temp:
         tmp = Path(temp)
@@ -180,6 +220,10 @@ def main(stage):
         sysroot(prefix, stage / 'tool-assets')
         notices = stage / 'tool-assets/licenses/native-tools'
         shutil.copytree(prefix / 'share/doc', notices)
+        # Some deb packages use links to Termux-wide license templates.
+        shutil.copytree(HERE / 'licenses', notices, dirs_exist_ok=True)
+        (notices / 'libicu/LICENSE').unlink(missing_ok=True)
+        qwen(stage / 'tool-assets', notices)
         shutil.copyfile(tmp / XML / 'Copyright', notices / 'libxml2.txt')
         for name in ('NOTICE', 'NOTICE.toolchain'):
             shutil.copyfile(NDK / name, notices / ('NDK-' + name))

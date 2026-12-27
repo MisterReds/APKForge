@@ -184,7 +184,7 @@ pub struct ForgeApp {
     linux: linux::Linux,
     terminal: Option<apkforge_runtime::TerminalSession>,
     cli_mode: &'static str,
-    terminal_screen: String,
+    terminal_screen: apkforge_runtime::TerminalScreen,
     terminal_command: String,
     terminal_status: String,
     #[cfg(all(target_os = "android", feature = "native-html-build"))]
@@ -254,7 +254,7 @@ impl ForgeApp {
             linux: Default::default(),
             terminal: None,
             cli_mode: "",
-            terminal_screen: String::new(),
+            terminal_screen: Default::default(),
             terminal_command: String::new(),
             terminal_status: String::new(),
             #[cfg(all(target_os = "android", feature = "native-html-build"))]

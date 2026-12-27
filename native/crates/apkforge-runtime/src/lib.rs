@@ -5,9 +5,10 @@
 //! on demand. This is not a secure container: PRoot has Android-app UID.
 pub mod account;
 mod builtin;
+mod qwen;
 mod terminal;
 pub use builtin::Builtin;
-pub use terminal::{TerminalEvent, TerminalSession};
+pub use terminal::{TerminalColor, TerminalEvent, TerminalScreen, TerminalSession};
 mod toolchain;
 pub use toolchain::{ToolchainTask, available_mib};
 mod kits;
