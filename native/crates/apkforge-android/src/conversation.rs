@@ -22,6 +22,8 @@ struct Running {
     cancel: Arc<AtomicBool>,
     rx: Receiver<Result<Answer, String>>,
     since: f64,
+    phase: &'static str,
+    updates: Receiver<&'static str>,
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -71,7 +73,12 @@ impl Agents {
         notice: &mut String,
         visible: bool,
     ) {
-        let Some(pending) = &self.running else { return };
+        let Some(pending) = &mut self.running else {
+            return;
+        };
+        for stage in pending.updates.try_iter() {
+            pending.phase = stage;
+        }
         let result = match pending.rx.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Disconnected) => Err("Выполнение задачи прервано.".into()),
@@ -144,7 +151,16 @@ impl Agents {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let context = ctx.clone();
+        let (stage, updates) = mpsc::channel();
         self.running = Some(Running {
+            phase: match provider {
+                Provider::Qwen => {
+                    "Подготавливаю Qwen Code. При первом запуске файлы распаковываются из APK."
+                }
+                Provider::Bridge => "Подключаюсь к Qwen Bridge…",
+                Provider::Codex => "Запускаю Codex…",
+            },
+            updates,
             rx,
             cancel: cancel.clone(),
             since: ctx.input(|i| i.time),
@@ -156,7 +172,13 @@ impl Agents {
                 command
                     .map(Ok)
                     .unwrap_or_else(|| local_cli::qwen_command(&activity, &home))
-                    .and_then(|cmd| request.run_cli(&store, cmd, &cancel))
+                    .and_then(|cmd| {
+                        let _ = stage.send("Запускаю процесс агента…");
+                        request.run_cli_observed(&store, cmd, &cancel, || {
+                            let _ = stage.send("Агент запущен. Жду ответ…");
+                            context.request_repaint();
+                        })
+                    })
             };
             let _ = tx.send(result);
             context.request_repaint();
@@ -197,6 +219,7 @@ impl Agents {
             "Задача и выбранные материалы уйдут провайдеру. Проверь содержимое на пароли и ключи. Действуют условия твоего аккаунта.",
         );
         if design::action(ui, "Отправить запрос", true).clicked() {
+            app.status.clear();
             let request = self.confirmation.take().unwrap();
             if let Err(e) = self.launch(app, ui.ctx(), store.clone(), request) {
                 self.error = e;
@@ -547,7 +570,10 @@ impl Agents {
                     &self.selected,
                     self.recent,
                 ) {
-                    Ok(request) => self.confirmation = Some(request),
+                    Ok(request) => {
+                        app.status.clear();
+                        self.confirmation = Some(request);
+                    }
                     Err(e) => self.error = e,
                 }
             }
@@ -619,6 +645,7 @@ impl Agents {
                     ui.spinner();
                     ui.label(format!("{} · {}:{:02}",self.provider.name(),elapsed/60,elapsed%60));
                 });
+                ui.label(running.phase);
                 ui.label(self.input.trim());
                 design::hint(ui,"Можно перейти на другие вкладки. Если проект изменится, старые предложения не будут применены.");
                 if ui.button(if self.provider==Provider::Bridge{"Перестать ждать ответ"}else{"Остановить запрос"}).clicked(){

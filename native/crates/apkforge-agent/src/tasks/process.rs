@@ -100,6 +100,7 @@ pub(super) fn execute(
     root: &Path,
     prompt: &str,
     cancel: &AtomicBool,
+    started: impl FnOnce(),
 ) -> Result<Value, String> {
     if cancel.load(Ordering::Acquire) {
         return Err(STOP.into());
@@ -110,7 +111,7 @@ pub(super) fn execute(
         .as_nanos();
     let dir = root.join(format!(".ask-{}-{unique}", std::process::id()));
     fs::create_dir(&dir).map_err(|_| IO)?;
-    let result = invoke(provider, command, &dir, prompt, cancel);
+    let result = invoke(provider, command, &dir, prompt, cancel, started);
     let _ = fs::remove_dir_all(&dir);
     result
 }
@@ -120,6 +121,7 @@ fn invoke(
     dir: &Path,
     prompt: &str,
     cancel: &AtomicBool,
+    started: impl FnOnce(),
 ) -> Result<Value, String> {
     // An unlinked file on stdin avoids both argv exposure and a pipe deadlock
     // for prompts longer than a kernel pipe buffer.
@@ -156,6 +158,10 @@ fn invoke(
             "unified_exec",
             "--disable",
             "shell_snapshot",
+            "--disable",
+            "view_image",
+            "--disable",
+            "goals",
             "--output-schema",
             "schema.json",
             "--output-last-message",
@@ -198,6 +204,7 @@ fn invoke(
         },
     )
     .map_err(|_| format!("Не удалось запустить {}.", provider.name()))?;
+    started();
     let stdout = child.stdout.take().map(|s| collect(s, 4 * MAX_ANSWER + 1));
     let stderr = collect(child.stderr.take().unwrap(), 32 * 1024);
     let started = Instant::now();

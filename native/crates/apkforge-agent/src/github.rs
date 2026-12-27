@@ -305,7 +305,9 @@ fn publish(api: &impl Api, p: Plan, notes: &str, apk: &[u8]) -> Result<String> {
         }
         Ok(format!("https://github.com/{repo}/releases/tag/{tag}"))
     };
-    finish().map_err(|e| format!("{e} Проверь релиз и черновики в {repo} → Releases."))
+    finish().map_err(|e| {
+        format!("{e} Проверь релиз и черновики в разделе Releases репозитория {repo}.")
+    })
 }
 
 #[cfg(test)]

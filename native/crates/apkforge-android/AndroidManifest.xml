@@ -6,7 +6,7 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <!-- Explicitly needed only when opening the OS package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Only for a randomized-token loopback preview served in native Rust. -->
+    <!-- Local preview, agent connections, GitHub and optional tool downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="APKForge AI"

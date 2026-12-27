@@ -22,6 +22,16 @@ pub(super) fn date(timestamp: u64) -> String {
     }
 }
 
+pub(super) fn quantity(n: u64, forms: [&str; 3]) -> String {
+    let idx = match (n % 100, n % 10) {
+        (11..=14, _) => 2,
+        (_, 1) => 0,
+        (_, 2..=4) => 1,
+        _ => 2,
+    };
+    format!("{n} {}", forms[idx])
+}
+
 pub(super) fn diffs(ui: &mut egui::Ui, changes: &[FileDiff]) {
     if changes.is_empty() {
         design::hint(ui, "В сохранённых файлах нет изменений.");
@@ -33,7 +43,10 @@ pub(super) fn diffs(ui: &mut egui::Ui, changes: &[FileDiff]) {
             ChangeKind::Modified => "~",
         };
         ui.collapsing(format!("{mark} {}", diff.path), |ui| {
-            ui.small(format!("{} → {} байт", diff.old_size, diff.new_size));
+            ui.small(format!(
+                "Было {} байт, стало {}",
+                diff.old_size, diff.new_size
+            ));
             for line in diff.preview.lines() {
                 let color = match line.chars().next() {
                     Some('+') => egui::Color32::from_rgb(115, 223, 173),
@@ -99,9 +112,9 @@ impl ForgeApp {
                     ui.set_min_width(ui.available_width());
                     ui.strong(&snap.label);
                     ui.small(format!(
-                        "{} · {} файлов · {} КБ",
+                        "{} · {} · {} КБ",
                         date(snap.timestamp),
-                        snap.file_count,
+                        quantity(snap.file_count as u64, ["файл", "файла", "файлов"]),
                         snap.bytes.div_ceil(1024)
                     ));
                     if snap.sha256.is_none() {
@@ -167,7 +180,7 @@ impl ForgeApp {
                     if let Some((selected, changes)) = &self.history.selected
                         && selected == &snap.id
                     {
-                        design::hint(ui, "Снимок → сохранённые файлы проекта");
+                        design::hint(ui, "Изменения с момента снимка");
                         diffs(ui, changes);
                     }
                 })

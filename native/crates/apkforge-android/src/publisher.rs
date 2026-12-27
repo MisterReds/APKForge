@@ -334,7 +334,7 @@ impl Publisher {
                 Err(e) => self.error = e,
             }
         }
-        ui.small("Для обновлений нужен Contents → Write. Для создания также нужен Repository creation → Write или Administration → Write и доступ к новому репозиторию. Можно использовать отдельный краткосрочный токен.");
+        ui.small("Для обновлений нужен Contents / Write. Для создания также нужен Repository creation / Write или Administration / Write и доступ к новому репозиторию. Можно использовать отдельный краткосрочный токен.");
         if ui.button("Создать токен на GitHub").clicked()
             && android_preview::open_github(
                 app,
@@ -342,7 +342,7 @@ impl Publisher {
             )
             .is_err()
         {
-            self.error = "Открой GitHub → Settings → Developer settings".into()
+            self.error = "Открой GitHub / Settings / Developer settings".into()
         }
     }
 }

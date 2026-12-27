@@ -621,7 +621,10 @@ impl ForgeApp {
             if self.dirty {
                 ui.small("Изменён");
             } else {
-                ui.small(format!("{} строк", self.editor.text.lines().count()));
+                ui.small(super::history::quantity(
+                    self.editor.text.lines().count() as u64,
+                    ["строка", "строки", "строк"],
+                ));
             }
         });
         #[cfg(target_os = "android")]

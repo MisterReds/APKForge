@@ -95,7 +95,14 @@ pub fn action(ui: &mut Ui, text: &str, primary: bool) -> Response {
         .fill(if primary { ORANGE } else { BUTTON })
         .corner_radius(11)
         .stroke(Stroke::NONE);
-    ui.add_sized([ui.available_width(), 45.], b)
+    let response = ui.add_sized([ui.available_width(), 45.], b);
+    follow_tab(ui, &response);
+    response
+}
+pub(super) fn follow_tab(ui: &Ui, response: &Response) {
+    if response.gained_focus() && ui.input(|i| i.key_pressed(Key::Tab)) {
+        response.scroll_to_me(None);
+    }
 }
 pub fn section(ui: &mut Ui, name: &str) {
     ui.label(RichText::new(name).font(title(18.)).color(TEXT));
@@ -402,6 +409,8 @@ pub fn project_row(ui: &mut Ui, project: &ProjectInfo) -> (bool, bool) {
             );
         }
     }
+    follow_tab(ui, &pick);
+    follow_tab(ui, &download);
     (pick.clicked(), download.clicked())
 }
 
@@ -460,6 +469,13 @@ pub struct Notice {
 impl Notice {
     pub fn changed(&self, message: &str) -> bool {
         self.message != message
+    }
+    pub fn show_footer(&self, ui: &Ui, message: &str) -> bool {
+        !message.is_empty()
+            && !message.starts_with("Открыт проект «")
+            && !self.changed(message)
+            && !self.details
+            && self.until <= ui.input(|i| i.time)
     }
     pub fn draw(&mut self, ui: &mut Ui, main: &mut Rect, message: &str) {
         let time = ui.input(|i| i.time);

@@ -1,4 +1,4 @@
-//! Experimental native-only APKForge Android front end.
+//! Native APKForge Android front end.
 //! All application source here is Rust: NativeActivity + eframe/egui.
 //! The legacy Java/WebView IDE remains in ../legacy/ for feature-by-feature porting.
 
@@ -442,8 +442,8 @@ impl ForgeApp {
         }
         ui.add_space(4.);
         ui.collapsing("Импорт и резервные копии", |ui| {
-            design::hint(ui,"В файловом менеджере выдели ZIP и выбери «Поделиться» → APKForge. Нужен index.html или Cargo.toml в корне или в одной общей папке. Подойдут ZIP с GitHub.");
-            design::hint(ui,"Обычный ZIP содержит исходники. Для переноса с ключом выбери «Сборка» → «Резервная копия с ключом». Чтобы восстановить защищённую копию, отправь её через «Поделиться» в APKForge.");
+            design::hint(ui,"В файловом менеджере выдели ZIP и выбери «Поделиться», затем APKForge. Нужен index.html или Cargo.toml в корне или в одной общей папке. Подойдут ZIP с GitHub.");
+            design::hint(ui,"Обычный ZIP содержит исходники. Для переноса с ключом на вкладке «Сборка» выбери «Резервная копия с ключом». Чтобы восстановить защищённую копию, отправь её через «Поделиться» в APKForge.");
         });
     }
 
@@ -832,8 +832,11 @@ impl ForgeApp {
                     ui.group(|ui| {
                         ui.strong(&rev.label);
                         ui.small(format!(
-                            "{} · {} файлов · {} байт · {}",
-                            rev.id, rev.files, rev.bytes, rev.timestamp
+                            "{} · {} · {} Б · {}",
+                            rev.id,
+                            history::quantity(rev.files, ["файл", "файла", "файлов"]),
+                            rev.bytes,
+                            rev.timestamp
                         ));
                         if ui
                             .button("Восстановить историческую версию как копию")
@@ -1219,7 +1222,7 @@ impl eframe::App for ForgeApp {
                         Tab::Agents => self.render_agents(ui),
                         Tab::Linux => self.render_linux(ui),
                     }
-                    if !self.status.is_empty() {
+                    if self.notice.show_footer(ui, &self.status) {
                         ui.add_space(4.);
                         design::hint(ui, &self.status);
                     }
@@ -1229,7 +1232,11 @@ impl eframe::App for ForgeApp {
         if self.notice.changed(&self.status) {
             ui.ctx().request_repaint();
         }
+        let previous = self.tab;
         design::navigation(ui, nav, &mut self.tab);
+        if previous != self.tab && !self.notice.changed(&self.status) {
+            self.status.clear();
+        }
     }
 }
 

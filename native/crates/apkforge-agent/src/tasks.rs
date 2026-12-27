@@ -234,6 +234,18 @@ impl Request {
         command: std::process::Command,
         cancel: &AtomicBool,
     ) -> Result<Answer, String> {
+        self.run_cli_observed(store, command, cancel, || {})
+    }
+
+    /// Report a successful process launch independently from preparation
+    /// and receipt of a complete response. No agent logs reach the UI.
+    pub fn run_cli_observed(
+        &self,
+        store: &ProjectStore,
+        command: std::process::Command,
+        cancel: &AtomicBool,
+        started: impl FnOnce(),
+    ) -> Result<Answer, String> {
         if self.provider == Provider::Bridge {
             return Err("Выбери локального агента.".into());
         }
@@ -246,6 +258,7 @@ impl Request {
             store.workspace_root(),
             &self.prompt(),
             cancel,
+            started,
         )?;
         self.decode(store, &output, false)
     }

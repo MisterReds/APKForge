@@ -215,7 +215,7 @@ impl Dialog {
             );
             design::hint(
                 ui,
-                "Архив появится в Download/APKForge. Для переноса отправь файл через «Поделиться» → APKForge на другом устройстве.",
+                "Архив появится в Download/APKForge. Для переноса отправь файл в APKForge через «Поделиться» на другом устройстве.",
             );
         } else {
             design::hint(
