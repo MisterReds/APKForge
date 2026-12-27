@@ -25,17 +25,8 @@ pub struct PRootConfig {
 }
 
 impl PRootConfig {
-    /// Construct an argv/env equivalent to Java LocalLinuxRuntime v1.8.x.
-    /// Caller must choose trusted guest args and authorize code execution.
-    /// Android may prohibit exec() depending on targetSdk and W^X policy.
-    pub fn prepare<I, S>(&self, guest_args: I, workspace: Option<&Path>) -> io::Result<Command>
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<OsStr>,
-    {
-        if !self.rootfs.join(".apkforge-ready").is_file() {
-            return Err(invalid("Debian rootfs is not installed"));
-        }
+    /// Check kernel architecture before downloading an ARM root filesystem.
+    pub fn supported_host() -> io::Result<()> {
         #[cfg(target_os = "android")]
         {
             // The emulator may translate the UI library, but PRoot needs a
@@ -49,10 +40,25 @@ impl PRootConfig {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "Debian ARM64 требует ARM64-устройство. На x86 доступен терминал Android.",
+                    "Для Debian нужен процессор ARM64. Здесь доступны встроенные инструменты и терминал Android.",
                 ));
             }
         }
+        Ok(())
+    }
+
+    /// Construct an argv/env equivalent to Java LocalLinuxRuntime v1.8.x.
+    /// Caller must choose trusted guest args and authorize code execution.
+    /// Android may prohibit exec() depending on targetSdk and W^X policy.
+    pub fn prepare<I, S>(&self, guest_args: I, workspace: Option<&Path>) -> io::Result<Command>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        if !self.rootfs.join(".apkforge-ready").is_file() {
+            return Err(invalid("Debian rootfs is not installed"));
+        }
+        Self::supported_host()?;
         for file in [&self.proot_executable, &self.loader_library] {
             let meta = fs::symlink_metadata(file)?;
             if !meta.is_file() || meta.file_type().is_symlink() {

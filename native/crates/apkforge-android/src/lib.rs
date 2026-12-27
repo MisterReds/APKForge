@@ -26,6 +26,8 @@ mod device_probe;
 mod editor;
 mod history;
 #[cfg(target_os = "android")]
+mod linux;
+#[cfg(target_os = "android")]
 mod local_cli;
 #[cfg(target_os = "android")]
 mod local_tools;
@@ -174,16 +176,13 @@ pub struct ForgeApp {
     tools: local_tools::Tools,
     #[cfg(target_os = "android")]
     login: login::Login,
-    linux_status: String,
-    linux_result: Option<std::sync::mpsc::Receiver<String>>,
+    #[cfg(target_os = "android")]
+    linux: linux::Linux,
     terminal: Option<apkforge_runtime::TerminalSession>,
     cli_mode: &'static str,
     terminal_screen: String,
     terminal_command: String,
     terminal_status: String,
-    toolchain_status: String,
-    #[cfg(target_os = "android")]
-    toolchain_job: Option<std::sync::mpsc::Receiver<(bool, String)>>,
     #[cfg(all(target_os = "android", feature = "native-html-build"))]
     imported_asset:
         Option<std::sync::mpsc::Receiver<Result<Option<android_import::ImportedAsset>, String>>>,
@@ -245,16 +244,13 @@ impl ForgeApp {
             tools: Default::default(),
             #[cfg(target_os = "android")]
             login: Default::default(),
-            linux_status: "Не проверено".into(),
-            linux_result: None,
+            #[cfg(target_os = "android")]
+            linux: Default::default(),
             terminal: None,
             cli_mode: "",
             terminal_screen: String::new(),
             terminal_command: String::new(),
             terminal_status: String::new(),
-            toolchain_status: String::new(),
-            #[cfg(target_os = "android")]
-            toolchain_job: None,
             #[cfg(all(target_os = "android", feature = "native-html-build"))]
             imported_asset: None,
             preview: None,
@@ -532,7 +528,7 @@ impl ForgeApp {
         let (Some(project), Some(store)) = (&self.project, &self.store) else {
             return;
         };
-        if self.native_build.is_some() || self.toolchain_job.is_some() || self.terminal.is_some() {
+        if self.native_build.is_some() || self.linux.busy() || self.terminal.is_some() {
             self.status =
                 "Перед сборкой заверши сборку, установку инструментов или сеанс терминала.".into();
             return;
@@ -762,292 +758,9 @@ impl ForgeApp {
         })
     }
 
-    #[cfg(target_os = "android")]
-    fn start_toolchain_task(&mut self, task: apkforge_runtime::ToolchainTask) {
-        #[cfg(feature = "native-html-build")]
-        if self.native_build.is_some() {
-            self.toolchain_status = "Дождись завершения сборки Rust APK.".into();
-            return;
-        }
-        if self.toolchain_job.is_some() {
-            self.toolchain_status = "Установка уже выполняется".into();
-            return;
-        }
-        if self.terminal.is_some() {
-            self.toolchain_status = "Перед установкой закрой интерактивный терминал".into();
-            return;
-        }
-        let config = match self.proot_config() {
-            Ok(config) => config,
-            Err(error) => {
-                self.toolchain_status = format!("PRoot: {error}");
-                return;
-            }
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let report = |status: String| {
-                let _ = tx.send((false, status));
-            };
-            let result = config.install_toolchain(task, report);
-            let terminal = match result {
-                Ok(()) if task == apkforge_runtime::ToolchainTask::Debian => {
-                    "Debian установлен, проверка запуска пройдена.".into()
-                }
-                Ok(()) => format!(
-                    "Установка {} завершена. Проверь версии в терминале.",
-                    task.description()
-                ),
-                Err(error) => format!("Установка {} не завершена: {error}", task.description()),
-            };
-            let _ = tx.send((true, terminal));
-        });
-        self.toolchain_job = Some(rx);
-        self.toolchain_status = format!(
-            "Установка {} запущена. Не закрывай APKForge.",
-            task.description()
-        );
-    }
-
+    #[cfg(not(target_os = "android"))]
     fn render_linux(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Linux");
-        #[cfg(target_os = "android")]
-        if self.terminal.is_some() || !self.terminal_status.is_empty() {
-            if !matches!(self.cli_mode, "shell" | "debian" | "qwen" | "js" | "") {
-                if ui.button("Вернуться в Codex").clicked() {
-                    self.tab = Tab::Agents
-                }
-            } else {
-                self.console(ui);
-            }
-            return;
-        }
-        #[cfg(target_os = "android")]
-        self.local_tools(ui);
-        #[cfg(target_os = "android")]
-        if design::action(ui, "Открыть терминал Android", false).clicked() {
-            self.begin_local("shell");
-            return;
-        }
-        ui.small(
-            "Команды Android выполняются с правами APKForge. Для Codex открой вкладку «Агенты».",
-        );
-        ui.separator();
-        design::section(ui, "Debian ARM64");
-        let files = self.private_files_path();
-        let root = files.join("arm64-linux/rootfs");
-        let ready = root.join(".apkforge-ready").is_file() && root.join("bin/bash").exists();
-        #[cfg(target_os = "android")]
-        {
-            let mut finished = false;
-            if let Some(events) = &self.toolchain_job {
-                for _ in 0..12 {
-                    match events.try_recv() {
-                        Ok((final_event, message)) => {
-                            self.toolchain_status = message;
-                            if final_event {
-                                finished = true;
-                                break;
-                            }
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                            finished = true;
-                            self.toolchain_status = "Установщик неожиданно завершился".into();
-                            break;
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    }
-                }
-                if !finished {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(320));
-                }
-            }
-            if finished {
-                self.toolchain_job = None;
-            }
-            if !self.toolchain_status.is_empty() {
-                ui.label(&self.toolchain_status);
-            }
-
-            if self.toolchain_job.is_some() {
-                ui.spinner();
-                return;
-            }
-            if !ready {
-                design::hint(
-                    ui,
-                    "Загрузка 27 МБ, нужно 200 МБ свободного места. После проверки SHA-256 приложение распакует Debian и проверит запуск.",
-                );
-                if design::action(ui, "Скачать и установить Debian", true).clicked()
-                {
-                    self.start_toolchain_task(apkforge_runtime::ToolchainTask::Debian)
-                }
-                ui.small("Для Rust, JDK, SDK и Qwen сначала установи Debian. Можно также отправить проверенный архив через «Поделиться».");
-                return;
-            }
-        }
-        let has_rust = std::fs::symlink_metadata(root.join("usr/bin/cargo")).is_ok();
-        let has_java = std::fs::symlink_metadata(root.join("usr/bin/javac")).is_ok();
-        let sdk = root
-            .join("opt/android/sdk/platforms/android-35/android.jar")
-            .is_file()
-            && root
-                .join("opt/android/sdk/build-tools/37.0.0/lib/d8.jar")
-                .is_file();
-        let ndk = root.join("opt/android/ndk/source.properties").is_file();
-        let gradle = root.join("opt/gradle/gradle-8.14.3/bin/gradle").is_file();
-        design::card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            for (name, found) in [
-                ("Debian · файлы", ready),
-                ("Node 22", root.join("opt/node-v22/bin/node").is_file()),
-                ("Qwen CLI", root.join("opt/node-v22/bin/qwen").exists()),
-                ("Rust / Cargo", has_rust),
-                ("JDK", has_java),
-                ("Android SDK", sdk),
-                ("Android NDK", ndk),
-                ("Gradle 8.14.3", gradle),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(name);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.colored_label(
-                            if found { design::GREEN } else { design::MUTED },
-                            if found { "Готово" } else { "Нет" },
-                        );
-                    });
-                });
-            }
-        });
-
-        ui.small("PTY и компиляторы запускаются в Debian через PRoot от UID APKForge; это не отдельная изоляция.");
-        #[cfg(target_os = "android")]
-        {
-            let can_install = ready && self.toolchain_job.is_none() && self.terminal.is_none();
-            let mut requested = None;
-            ui.separator();
-            ui.strong("Установить локальные инструменты по требованию");
-            ui.small("Компиляторы занимают гигабайты на телефоне и требуют свободного места и интернета.");
-            ui.horizontal_wrapped(|ui| {
-                use apkforge_runtime::ToolchainTask;
-                for (task, name) in [
-                    (
-                        ToolchainTask::DebianCompilers,
-                        "1. Rust, JDK, Clang, Node.js",
-                    ),
-                    (ToolchainTask::AndroidSdk, "2. Android SDK"),
-                    (ToolchainTask::AndroidNdk, "3. Android NDK"),
-                    (ToolchainTask::ModernGradle, "4. Gradle 8.14.3"),
-                    (
-                        ToolchainTask::RustAndroidTarget,
-                        "5. Rust Android target + cargo-ndk",
-                    ),
-                    (ToolchainTask::Node22, "6. Node.js 22"),
-                    (ToolchainTask::CodexCli, "7. Codex для Debian (доп.)"),
-                    (ToolchainTask::QwenCli, "8. Qwen Code CLI"),
-                ] {
-                    if ui
-                        .add_enabled(can_install, egui::Button::new(name))
-                        .clicked()
-                    {
-                        requested = Some(task);
-                    }
-                }
-            });
-            if let Some(task) = requested {
-                self.start_toolchain_task(task);
-            }
-        }
-
-        #[cfg(target_os = "android")]
-        if self.terminal.is_none()
-            && ui
-                .add_enabled(
-                    ready,
-                    egui::Button::new("Открыть интерактивный PTY-терминал"),
-                )
-                .clicked()
-        {
-            let outcome=self.proot_config().and_then(|cfg|{
-                let command=cfg.prepare([
-                    "/usr/bin/env","-i",
-                    "PATH=/opt/gradle/gradle-8.14.3/bin:/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin",
-                    "HOME=/root","LANG=C.UTF-8","TERM=xterm-256color",
-                    "USER=root","/bin/bash","-i"
-                ],None).map_err(|e|e.to_string())?;
-                apkforge_runtime::TerminalSession::start(command)
-                    .map_err(|e|e.to_string())
-            });
-            match outcome {
-                Ok(session) => {
-                    self.terminal = Some(session);
-                    self.cli_mode = "debian";
-                    self.terminal_status = "PTY запущен, Debian ARM64".into();
-                    self.terminal_screen.clear();
-                }
-                Err(e) => self.terminal_status = format!("Не удалось запустить PTY: {e}"),
-            }
-        }
-        #[cfg(target_os = "android")]
-        if ui
-            .add_enabled(ready, egui::Button::new("Проверить запуск Debian"))
-            .clicked()
-        {
-            let native = self
-                .android_app
-                .as_ref()
-                .ok_or("Android Activity missing")
-                .and_then(|a| {
-                    android_proot::native_libraries(a)
-                        .map_err(|_| "Не удалось определить каталог нативных библиотек")
-                });
-            match native {
-                Err(err) => self.linux_status = err.into(),
-                Ok(native) => {
-                    let config = apkforge_runtime::PRootConfig {
-                        rootfs: root,
-                        proot_executable: native.join("libapkproot.so"),
-                        loader_library: native.join("libapkprootloader.so"),
-                        native_library_dir: native,
-                        runtime_dir: files.join("arm64-linux"),
-                        cache_dir: files
-                            .parent()
-                            .map(|p| p.join("cache"))
-                            .unwrap_or_else(|| files.join("cache")),
-                        app_files_dir: files,
-                    };
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let result = config.probe_guest_execution();
-                        let message = match result {
-                            Ok(()) => "Debian запускает программы".to_owned(),
-                            Err(error) => error.to_string(),
-                        };
-                        let _ = tx.send(message);
-                    });
-                    self.linux_result = Some(rx);
-                    self.linux_status = "Проверка PRoot выполняется...".into();
-                }
-            }
-        }
-        if let Some(rx) = &self.linux_result {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.linux_status = result;
-                    self.linux_result = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.linux_status = "Проверка PRoot прервана".into();
-                    self.linux_result = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(160));
-                }
-            }
-        }
-        ui.small(&self.linux_status);
+        ui.label("Инструменты доступны на Android.");
     }
 
     fn private_files_path(&self) -> PathBuf {
@@ -1298,7 +1011,7 @@ impl ForgeApp {
             self.status = "Сначала закрой существующий PTY-терминал".into();
             return;
         }
-        if self.toolchain_job.is_some() {
+        if self.linux.busy() {
             self.status = "Дождись окончания установки инструментов".into();
             return;
         }
@@ -1333,7 +1046,7 @@ impl ForgeApp {
         if let (Some(project), Some(store)) = (&self.project, &self.store) {
             if !project.legacy {
                 let label = format!("Перед запуском {} CLI", kind);
-                if let Err(error) = store.snapshot_native(&project.id, &label) {
+                if let Err(error) = store.checkpoint(&project.id, &label) {
                     self.status = format!("Снимок перед агентом не создан: {error}");
                     return;
                 }
@@ -1450,6 +1163,8 @@ impl eframe::App for ForgeApp {
         self.editor_tick(ui.ctx());
         #[cfg(target_os = "android")]
         self.login_tick(ui.ctx());
+        #[cfg(target_os = "android")]
+        self.linux.tick(ui.ctx(), &mut self.status);
         #[cfg(all(target_os = "android", feature = "native-html-build"))]
         if let Some(receiver) = &self.imported_asset {
             match receiver.try_recv() {

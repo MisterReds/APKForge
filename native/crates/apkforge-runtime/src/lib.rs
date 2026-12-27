@@ -9,7 +9,9 @@ mod terminal;
 pub use builtin::Builtin;
 pub use terminal::{TerminalEvent, TerminalSession};
 mod toolchain;
-pub use toolchain::ToolchainTask;
+pub use toolchain::{ToolchainTask, available_mib};
+mod kits;
+pub use kits::InstallPlan;
 mod proot;
 pub use proot::PRootConfig;
 

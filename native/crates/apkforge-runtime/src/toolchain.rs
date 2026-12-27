@@ -95,6 +95,7 @@ const NODE22_SHA: &str = "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolchainTask {
     Debian,
+    Utilities,
     DebianCompilers,
     AndroidSdk,
     AndroidNdk,
@@ -108,6 +109,7 @@ impl ToolchainTask {
     pub fn description(self) -> &'static str {
         match self {
             Self::Debian => "Debian ARM64",
+            Self::Utilities => "Утилиты Debian",
             Self::DebianCompilers => "Rust/Cargo, Clang, JDK 17, Node.js, Gradle и Python",
             Self::AndroidSdk => "Android SDK для ARM64",
             Self::AndroidNdk => "Android NDK для ARM64",
@@ -118,9 +120,10 @@ impl ToolchainTask {
             Self::QwenCli => "Qwen Code CLI (официальный npm-пакет)",
         }
     }
-    fn min_disk_mib(self) -> u64 {
+    pub fn min_disk_mib(self) -> u64 {
         match self {
             Self::Debian => 200,
+            Self::Utilities => 275,
             Self::DebianCompilers => 2048,
             Self::AndroidSdk => 2100,
             Self::AndroidNdk => 3000,
@@ -159,7 +162,7 @@ fn find_native_activity_output(workspace: &Path) -> io::Result<std::path::PathBu
     }
 }
 
-pub(crate) fn require_free(path: &Path, min_mib: u64) -> io::Result<()> {
+pub fn available_mib(path: &Path) -> io::Result<u64> {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| invalid("invalid storage path"))?;
     let mut data = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -168,10 +171,14 @@ pub(crate) fn require_free(path: &Path, min_mib: u64) -> io::Result<()> {
     }
     let data = unsafe { data.assume_init() };
     let available = (data.f_bavail as u64).saturating_mul(data.f_frsize as u64);
-    if available < min_mib * 1024 * 1024 {
+    Ok(available / 1024 / 1024)
+}
+pub(crate) fn require_free(path: &Path, min_mib: u64) -> io::Result<()> {
+    let available = available_mib(path)?;
+    if available < min_mib {
         return Err(io::Error::new(
             io::ErrorKind::StorageFull,
-            format!("Need at least {min_mib} MiB free space"),
+            format!("Нужно не менее {min_mib} МБ, свободно {available} МБ."),
         ));
     }
     Ok(())
@@ -276,7 +283,7 @@ fn as_strings(words: &[&str]) -> Vec<OsString> {
     words.iter().map(|word| OsString::from(word)).collect()
 }
 impl PRootConfig {
-    fn run_guest(&self, args: &[&str], seconds: u64) -> io::Result<String> {
+    pub(crate) fn run_guest(&self, args: &[&str], seconds: u64) -> io::Result<String> {
         let cmd = self.prepare(as_strings(args), None)?;
         bounded_run(cmd, Duration::from_secs(seconds))
     }
@@ -509,12 +516,7 @@ impl PRootConfig {
         outcome
     }
 
-    /// Compile trusted staged source only after direct user consent. Cargo may
-    /// execute build scripts and proc macros; PRoot is not a sandbox.
-    pub fn compile_native_activity(&self, workspace: &Path) -> io::Result<()> {
-        if !workspace.join("Cargo.toml").is_file() {
-            return Err(invalid("Не найден Cargo.toml в корне Rust-проекта"));
-        }
+    pub(crate) fn ndk_linker(&self) -> io::Result<String> {
         let prebuilt = self.rootfs.join("opt/android/ndk/toolchains/llvm/prebuilt");
         let mut linkers = fs::read_dir(prebuilt)
             .map_err(|_| invalid("install the ARM64 Android NDK first"))?
@@ -540,6 +542,15 @@ impl PRootConfig {
                 })
                 .next()
                 .ok_or_else(|| invalid("Android NDK has no ARM64 API 26 Clang driver"))?;
+        Ok(linker)
+    }
+    /// Compile trusted staged source only after direct user consent. Cargo may
+    /// execute build scripts and proc macros; PRoot is not a sandbox.
+    pub fn compile_native_activity(&self, workspace: &Path) -> io::Result<()> {
+        if !workspace.join("Cargo.toml").is_file() {
+            return Err(invalid("Не найден Cargo.toml в корне Rust-проекта"));
+        }
+        let linker = self.ndk_linker()?;
         if !self.rootfs.join("root/.cargo/bin/cargo").is_file() {
             return Err(invalid("Установи Rust Android target на вкладке «Linux»"));
         }
@@ -578,6 +589,10 @@ impl PRootConfig {
     }
 
     fn bootstrap(&self, mut status: impl FnMut(String)) -> io::Result<()> {
+        Self::supported_host()?;
+        if self.rootfs.join(".apkforge-ready").is_file() {
+            return self.probe_guest_execution();
+        }
         require_free(&self.app_files_dir, 200)?;
         fs::create_dir_all(&self.runtime_dir)?;
         fs::create_dir_all(&self.cache_dir)?;
@@ -616,7 +631,7 @@ impl PRootConfig {
         require_free(&self.app_files_dir, task.min_disk_mib())?;
         match task {
             ToolchainTask::Debian => unreachable!(),
-            ToolchainTask::DebianCompilers => {
+            ToolchainTask::DebianCompilers | ToolchainTask::Utilities => {
                 status("Обновляю Debian ARM64 репозитории...".into());
                 self.run_guest(
                     &[
@@ -632,6 +647,30 @@ impl PRootConfig {
                     ],
                     600,
                 )?;
+                if task == ToolchainTask::Utilities {
+                    status("Устанавливаю curl, git, сертификаты и распаковщики…".into());
+                    self.run_guest(
+                        &[
+                            "/usr/bin/env",
+                            "-i",
+                            "PATH=/usr/bin:/bin",
+                            "HOME=/root",
+                            "DEBIAN_FRONTEND=noninteractive",
+                            "/usr/bin/apt-get",
+                            "install",
+                            "-y",
+                            "--no-install-recommends",
+                            "ca-certificates",
+                            "git",
+                            "curl",
+                            "unzip",
+                            "zip",
+                            "xz-utils",
+                        ],
+                        1000,
+                    )?;
+                    return Ok(());
+                }
                 status("Устанавливаю компиляторы Rust/Cargo, Clang, JDK, Node.js...".into());
                 self.run_guest(
                     &[

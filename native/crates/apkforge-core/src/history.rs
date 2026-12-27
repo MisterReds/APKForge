@@ -131,6 +131,18 @@ impl ProjectStore {
         Ok(snapshots)
     }
 
+    /// Keep an undo point for external tools, reusing an identical verified
+    /// snapshot to avoid filling history when opening a shell repeatedly.
+    pub fn checkpoint(&self, id: &str, label: &str) -> io::Result<NativeSnapshot> {
+        if let Some(latest) = self.native_snapshots(id)?.pop()
+            && latest.sha256.as_deref() == Some(&self.source_hash(id)?)
+            && self.snapshot_sources(id, &latest.id).is_ok()
+        {
+            return Ok(latest);
+        }
+        self.snapshot_native(id, label)
+    }
+
     /// Create a complete, immutable snapshot of the current project's files.
     pub fn snapshot_native(&self, id: &str, label: &str) -> io::Result<NativeSnapshot> {
         let label = check_name(label)?;

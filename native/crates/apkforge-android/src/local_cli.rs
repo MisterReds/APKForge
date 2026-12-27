@@ -19,7 +19,7 @@ impl ForgeApp {
             if let Some(p) = self.project.as_ref().filter(|p| !p.legacy) {
                 let store = self.store.as_ref().ok_or("Хранилище недоступно")?;
                 store
-                    .snapshot_native(&p.id, "Перед запуском терминала")
+                    .checkpoint(&p.id, "Перед запуском терминала")
                     .map_err(|e| format!("Ошибка снимка: {e}"))?;
                 cwd = store.workspace_root().join("projects").join(&p.id);
             } else if mode == "codex" {
