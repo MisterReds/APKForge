@@ -549,7 +549,13 @@ impl ProjectStore {
                         match kind {
                             ProjectKind::Html => fs::write(
                                 dir.join("index.html"),
-                                include_str!("html_starter.html"),
+                                include_str!("html_starter.html").replace(
+                                    "Новый проект",
+                                    &name
+                                        .replace('&', "&amp;")
+                                        .replace('<', "&lt;")
+                                        .replace('>', "&gt;"),
+                                ),
                             )?,
                             ProjectKind::Rust => {
                                 fs::create_dir(dir.join("src"))?;
@@ -743,6 +749,19 @@ mod tests {
     }
 
     #[test]
+    fn html_title_is_text_even_for_markup_names() {
+        let s = store();
+        let p = s
+            .create("День & <script>7</script>", ProjectKind::Html)
+            .unwrap();
+        let html = s.read_text(&p.id, "index.html").unwrap();
+        let escaped = "День &amp; &lt;script&gt;7&lt;/script&gt;";
+        assert!(html.contains(&format!("<title>{escaped}</title>")));
+        assert!(html.contains(&format!("<h1>{escaped}</h1>")));
+        assert!(!html.contains("<script>7</script>"));
+    }
+
+    #[test]
     fn html_project_round_trip() {
         let s = store();
         let p = s.create("Мой проект", ProjectKind::Html).unwrap();
@@ -750,7 +769,7 @@ mod tests {
         assert!(
             s.read_text(&p.id, "index.html")
                 .unwrap()
-                .contains("Новый проект")
+                .contains("<h1>Мой проект</h1>")
         );
         s.write_text(&p.id, "index.html", "<h1>Saved</h1>").unwrap();
         assert_eq!(s.read_text(&p.id, "index.html").unwrap(), "<h1>Saved</h1>");
