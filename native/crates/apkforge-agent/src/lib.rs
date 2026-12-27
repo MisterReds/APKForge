@@ -142,7 +142,7 @@ impl QwenBridge {
         if store.get(project_id)?.kind != ProjectKind::Html {
             return Err(bad("Qwen Bridge supports HTML projects only").into());
         }
-        let files = store.project_files(project_id)?;
+        let files = store.shareable_files(project_id)?;
         if files.len() > MAX_ENTRIES {
             return Err(bad("too many project files").into());
         }

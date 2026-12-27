@@ -1,0 +1,226 @@
+//! Минимальная обвязка NDK для NativeActivity. Все вызовы на главном потоке.
+use std::{ffi::c_void, ptr};
+
+pub struct Canvas<'a> {
+    pub width: i32,
+    pub height: i32,
+    stride: usize,
+    pixels: &'a mut [[u8; 4]],
+}
+
+impl Canvas<'_> {
+    pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, [r, g, b]: [u8; 3]) {
+        let left = x.max(0);
+        let right = x.saturating_add(w).min(self.width);
+        if left >= right { return; }
+        for row in y.max(0)..y.saturating_add(h).min(self.height) {
+            let i = row as usize * self.stride;
+            self.pixels[i + left as usize..i + right as usize].fill([r, g, b, 255]);
+        }
+    }
+    pub fn gradient(&mut self, top: [u8; 3], bottom: [u8; 3]) {
+        for y in 0..self.height {
+            let color = std::array::from_fn(|i| {
+                ((top[i] as i32 * (self.height - y) + bottom[i] as i32 * y) / self.height) as u8
+            });
+            self.rect(0, y, self.width, 1, color);
+        }
+    }
+    pub fn circle(&mut self, x: i32, y: i32, radius: i32, color: [u8; 3]) {
+        for dy in -radius..=radius {
+            let dx = ((radius * radius - dy * dy) as f32).sqrt() as i32;
+            self.rect(x - dx, y + dy, dx * 2 + 1, 1, color);
+        }
+    }
+    pub fn number(&mut self, x: i32, y: i32, n: u32, scale: i32, color: [u8; 3]) {
+        let digits = [
+            [7,5,5,5,7], [2,6,2,2,7], [7,1,7,4,7], [7,1,7,1,7], [5,5,7,1,1],
+            [7,4,7,1,7], [7,4,7,5,7], [7,1,2,2,2], [7,5,7,5,7], [7,5,7,1,7],
+        ];
+        let text = n.to_string();
+        let mut left = x - (text.len() as i32 * 4 - 1) * scale / 2;
+        for d in text.bytes() {
+            for (row, bits) in digits[(d - b'0') as usize].iter().enumerate() {
+                for col in 0..3 {
+                    if bits & (4 >> col) != 0 {
+                        self.rect(left + col * scale, y - 5 * scale / 2 + row as i32 * scale,
+                            scale, scale, color);
+                    }
+                }
+            }
+            left += scale * 4;
+        }
+    }
+}
+
+type Handle = *mut c_void;
+type ActivityFn = unsafe extern "C" fn(*mut Activity);
+type EventFn = unsafe extern "C" fn(*mut Activity, Handle);
+type InputFn = unsafe extern "C" fn(i32, i32, Handle) -> i32;
+
+#[repr(C)]
+pub struct Activity {
+    callbacks: *mut Callbacks,
+    vm: Handle,
+    env: Handle,
+    object: Handle,
+    internal: Handle,
+    external: Handle,
+    sdk: i32,
+    instance: *mut State,
+}
+
+#[repr(C)]
+struct Callbacks {
+    start: Option<ActivityFn>,
+    resume: Option<ActivityFn>,
+    save: Option<unsafe extern "C" fn(*mut Activity, *mut usize) -> Handle>,
+    pause: Option<ActivityFn>,
+    stop: Option<ActivityFn>,
+    destroy: Option<ActivityFn>,
+    focus: Option<unsafe extern "C" fn(*mut Activity, i32)>,
+    window_created: Option<EventFn>,
+    window_resized: Option<EventFn>,
+    window_redraw: Option<EventFn>,
+    window_destroyed: Option<EventFn>,
+    input_created: Option<EventFn>,
+    input_destroyed: Option<EventFn>,
+}
+
+#[repr(C)]
+struct Buffer {
+    width: i32,
+    height: i32,
+    stride: i32,
+    format: i32,
+    bits: Handle,
+    reserved: [u32; 6],
+}
+
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_setBuffersGeometry(window: Handle, w: i32, h: i32, format: i32) -> i32;
+    fn ANativeWindow_lock(window: Handle, buffer: *mut Buffer, bounds: Handle) -> i32;
+    fn ANativeWindow_unlockAndPost(window: Handle) -> i32;
+    fn ALooper_forThread() -> Handle;
+    fn AInputQueue_attachLooper(q: Handle, l: Handle, id: i32, cb: InputFn, data: Handle);
+    fn AInputQueue_detachLooper(q: Handle);
+    fn AInputQueue_getEvent(q: Handle, e: *mut Handle) -> i32;
+    fn AInputQueue_preDispatchEvent(q: Handle, e: Handle) -> i32;
+    fn AInputQueue_finishEvent(q: Handle, e: Handle, handled: i32);
+    fn AInputEvent_getType(e: Handle) -> i32;
+    fn AMotionEvent_getAction(e: Handle) -> i32;
+    fn AKeyEvent_getAction(e: Handle) -> i32;
+    fn AKeyEvent_getKeyCode(e: Handle) -> i32;
+    fn malloc(size: usize) -> Handle;
+}
+
+#[derive(Default)]
+struct State { window: Handle, input: Handle, count: u32 }
+
+impl State {
+    unsafe fn draw(&self) {
+        if self.window.is_null() { return; }
+        unsafe {
+            let mut buffer = std::mem::MaybeUninit::<Buffer>::uninit();
+            if ANativeWindow_lock(self.window, buffer.as_mut_ptr(), ptr::null_mut()) != 0 { return; }
+            let b = buffer.assume_init();
+            if !b.bits.is_null() && b.format == 1 && b.width > 0 && b.height > 0
+                && b.stride >= b.width && b.stride < 32768 && b.height < 32768 {
+                let stride = b.stride as usize;
+                let pixels = std::slice::from_raw_parts_mut(b.bits.cast::<[u8; 4]>(),
+                    stride * b.height as usize);
+                super::paint(&mut Canvas {width: b.width, height: b.height, stride, pixels}, self.count);
+            }
+            ANativeWindow_unlockAndPost(self.window);
+        }
+    }
+}
+
+unsafe extern "C" fn input(_: i32, _: i32, data: Handle) -> i32 {
+    unsafe {
+        let state = &mut *data.cast::<State>();
+        let q = state.input;
+        let mut event = ptr::null_mut();
+        let mut redraw = false;
+        while !q.is_null() && AInputQueue_getEvent(q, &mut event) >= 0 {
+            if AInputQueue_preDispatchEvent(q, event) != 0 { continue; }
+            let (handled, up) = match AInputEvent_getType(event) {
+                2 => (true, AMotionEvent_getAction(event) & 255 == 1),
+                1 if matches!(AKeyEvent_getKeyCode(event), 23 | 62 | 66) =>
+                    (true, AKeyEvent_getAction(event) == 1),
+                _ => (false, false),
+            };
+            AInputQueue_finishEvent(q, event, handled as i32);
+            if up {
+                state.count = super::tapped(state.count);
+                redraw = true;
+            }
+        }
+        if redraw { state.draw(); }
+        1
+    }
+}
+unsafe extern "C" fn show(a: *mut Activity, w: Handle) {
+    unsafe {
+        let state = &mut *(*a).instance;
+        if state.window != w && ANativeWindow_setBuffersGeometry(w, 0, 0, 1) != 0 { return; }
+        state.window = w;
+        state.draw();
+    }
+}
+unsafe extern "C" fn hide(a: *mut Activity, _: Handle) {
+    unsafe { (*(*a).instance).window = ptr::null_mut(); }
+}
+unsafe extern "C" fn attach(a: *mut Activity, q: Handle) {
+    unsafe {
+        let state = (*a).instance;
+        let looper = ALooper_forThread();
+        if !looper.is_null() {
+            (*state).input = q;
+            AInputQueue_attachLooper(q, looper, -1, input, state.cast());
+        }
+    }
+}
+unsafe extern "C" fn detach(a: *mut Activity, q: Handle) {
+    unsafe {
+        AInputQueue_detachLooper(q);
+        (*(*a).instance).input = ptr::null_mut();
+    }
+}
+unsafe extern "C" fn save(a: *mut Activity, size: *mut usize) -> Handle {
+    unsafe {
+        let data = malloc(4);
+        if !data.is_null() {
+            *size = 4;
+            data.cast::<u32>().write((*(*a).instance).count);
+        }
+        data
+    }
+}
+unsafe extern "C" fn destroy(a: *mut Activity) {
+    unsafe {
+        let state = Box::from_raw((*a).instance);
+        if !state.input.is_null() { AInputQueue_detachLooper(state.input); }
+        (*a).instance = ptr::null_mut();
+    }
+}
+
+pub unsafe fn start(a: *mut Activity, saved: Handle, size: usize) {
+    unsafe {
+        let mut state = State::default();
+        if size == 4 && !saved.is_null() {
+            state.count = saved.cast::<u32>().read_unaligned();
+        }
+        (*a).instance = Box::into_raw(Box::new(state));
+        let cb = &mut *(*a).callbacks;
+        cb.save = Some(save);
+        cb.destroy = Some(destroy);
+        cb.window_created = Some(show);
+        cb.window_resized = Some(show);
+        cb.window_redraw = Some(show);
+        cb.window_destroyed = Some(hide);
+        cb.input_created = Some(attach);
+        cb.input_destroyed = Some(detach);
+    }
+}

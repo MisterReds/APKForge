@@ -1,6 +1,7 @@
 //! Immutable snapshots of native Rust projects, restored as *new* projects.
 //! The old workspace and its previous snapshots are never overwritten.
 use super::{ProjectInfo, ProjectStore, check_id, check_name, invalid, safe_relative};
+use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -16,6 +17,7 @@ pub struct NativeSnapshot {
     pub timestamp: u64,
     pub file_count: usize,
     pub bytes: u64,
+    pub sha256: Option<String>,
 }
 
 fn millis() -> io::Result<u128> {
@@ -70,6 +72,16 @@ fn read_snapshot(root: &Path, id: &str) -> io::Result<NativeSnapshot> {
         timestamp,
         file_count,
         bytes,
+        sha256: match v.get("sha256") {
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or_else(|| invalid("invalid snapshot digest"))?
+                    .to_owned(),
+            ),
+            None => None,
+        },
     })
 }
 
@@ -124,11 +136,20 @@ impl ProjectStore {
         let label = check_name(label)?;
         let path = self.native_history_root(id)?;
         if self.native_snapshots(id)?.len() >= MAX_SNAPSHOTS {
-            return Err(invalid("snapshot limit reached; manual export needed"));
+            return Err(invalid(
+                "Уже есть 30 снимков. Удали ненужный снимок в истории.",
+            ));
         }
         let live = self.project_files(id)?;
         fs::create_dir_all(&path)?;
-        let unique = format!("s-{}-{}", millis()?, std::process::id());
+        let unique = format!(
+            "s-{}-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos(),
+            std::process::id()
+        );
         let staging = path.join(format!(".partial-{}", unique));
         fs::create_dir(&staging)?;
         let result = (|| -> io::Result<NativeSnapshot> {
@@ -136,12 +157,14 @@ impl ProjectStore {
             fs::create_dir(&workspace)?;
             let mut count = 0usize;
             let mut bytes = 0u64;
+            let mut hash = Sha256::new();
             for file in live {
                 let rel = safe_relative(&file.path)?;
                 let data = self.read_binary_bounded(id, &file.path, MAX_FILE)?;
                 if data.len() as u64 != file.bytes {
                     return Err(invalid("project source changed during snapshot"));
                 }
+                super::editing::append_hash(&mut hash, &file.path, &data);
                 let dest = workspace.join(rel);
                 fs::create_dir_all(dest.parent().ok_or_else(|| invalid("missing parent"))?)?;
                 let mut output = fs::OpenOptions::new()
@@ -162,9 +185,10 @@ impl ProjectStore {
                 timestamp: millis()? as u64,
                 file_count: count,
                 bytes,
+                sha256: Some(super::editing::hex(&hash.finalize())),
             };
             let metadata = serde_json::json!({"label":snap.label,"timestamp":snap.timestamp,
-                "file_count":snap.file_count,"bytes":snap.bytes});
+                "file_count":snap.file_count,"bytes":snap.bytes,"sha256":snap.sha256});
             fs::write(
                 staging.join("metadata.json"),
                 serde_json::to_vec(&metadata)?,
@@ -178,6 +202,51 @@ impl ProjectStore {
         result
     }
 
+    pub fn snapshot_sources(
+        &self,
+        project_id: &str,
+        snapshot_id: &str,
+    ) -> io::Result<Vec<(String, Vec<u8>)>> {
+        let root = self.native_history_root(project_id)?;
+        let snap = read_snapshot(&root, snapshot_id)?;
+        let files_root = root.join(snapshot_id).join("files");
+        let files = super::migrate::regular_tree(&files_root, false)?;
+        if files.len() != snap.file_count
+            || files.iter().map(|f| f.bytes).sum::<u64>() != snap.bytes
+        {
+            return Err(invalid("Содержимое снимка не совпадает с описанием"));
+        }
+        let mut hash = Sha256::new();
+        let mut result = Vec::with_capacity(files.len());
+        for file in files {
+            super::check_public_path(&file.path)?;
+            let data = super::bounded_file(&files_root.join(&file.path), MAX_FILE)?;
+            if data.len() as u64 != file.bytes {
+                return Err(invalid("Размер файла снимка изменился"));
+            }
+            super::editing::append_hash(&mut hash, &file.path, &data);
+            result.push((file.path, data));
+        }
+        if let Some(expected) = snap.sha256 {
+            if expected != super::editing::hex(&hash.finalize()) {
+                return Err(invalid("Контрольная сумма снимка не совпадает"));
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn delete_snapshot(&self, project_id: &str, snapshot_id: &str) -> io::Result<()> {
+        let root = self.native_history_root(project_id)?;
+        if !id_valid(snapshot_id) {
+            return Err(invalid("invalid snapshot ID"));
+        }
+        let path = root.join(snapshot_id);
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(invalid("invalid snapshot directory"));
+        }
+        fs::remove_dir_all(path)
+    }
+
     /// Safe restore: create a fresh editable project, leave all current and
     /// historical work intact. A failed restore removes only its new copy.
     pub fn restore_native_snapshot_as_copy(
@@ -186,31 +255,16 @@ impl ProjectStore {
         snapshot_id: &str,
     ) -> io::Result<ProjectInfo> {
         let original = self.get(project_id)?;
-        let root = self.native_history_root(project_id)?;
-        let snap = read_snapshot(&root, snapshot_id)?;
-        let files_root = root.join(snapshot_id).join("files");
-        let files = super::migrate::regular_tree(&files_root, false)?;
-        let bytes: u64 = files.iter().map(|f| f.bytes).sum();
-        if files.len() != snap.file_count || bytes != snap.bytes {
-            return Err(invalid("snapshot contents do not match metadata"));
-        }
+        let files = self.snapshot_sources(project_id, snapshot_id)?;
         let restored_name = format!(
             "Восстановлено: {}",
             original.name.chars().take(59).collect::<String>()
         );
-        let clone = self.create(&restored_name, original.kind)?;
+        let clone = self.create_project(&restored_name, original.kind, false)?;
         let clone_root = self.root.join("projects").join(&clone.id);
         let result = (|| -> io::Result<()> {
-            for file in &files {
-                let path = files_root.join(safe_relative(&file.path)?);
-                if fs::symlink_metadata(&path)?.file_type().is_symlink() {
-                    return Err(invalid("snapshot source symlink"));
-                }
-                let data = fs::read(&path)?;
-                if data.len() as u64 != file.bytes {
-                    return Err(invalid("snapshot changed during restore"));
-                }
-                self.write_binary_bounded(&clone.id, &file.path, &data)?;
+            for (path, data) in files {
+                self.write_binary_bounded(&clone.id, &path, &data)?;
             }
             fs::write(
                 clone_root.join(".apkforge-restored-from"),

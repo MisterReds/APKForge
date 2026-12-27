@@ -44,7 +44,7 @@ pub fn start(store: ProjectStore, id: &str) -> io::Result<PreviewHandle> {
             "project isn't HTML",
         ));
     }
-    let files = store.project_files(id)?;
+    let files = store.shareable_files(id)?;
     if !files.iter().any(|f| f.path == "index.html") {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,

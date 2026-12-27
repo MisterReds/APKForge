@@ -49,6 +49,15 @@ pub(crate) fn regular_tree(root: &Path, hide_internal: bool) -> io::Result<Vec<P
             {
                 continue;
             }
+            if hide_internal
+                && (entry.file_name() == ".git"
+                    || entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".apkforge-tmp-"))
+            {
+                continue;
+            }
             safe_relative(rel)?;
             if meta.is_dir() {
                 if name.components().count() > 9 {
@@ -114,7 +123,7 @@ impl ProjectStore {
         check_name(&old.name)?;
         let src = self.existing_legacy_project_dir(id)?.join("workspace");
         let files = regular_tree(&src, false)?;
-        let new = self.create(&old.name, ProjectKind::Html)?;
+        let new = self.create_project(&old.name, ProjectKind::Html, false)?;
         let out = self.root.join("projects").join(&new.id);
         let result = (|| -> io::Result<()> {
             for file in &files {
@@ -127,11 +136,7 @@ impl ProjectStore {
                 if let Some(parent) = dst_file.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                // create_new stops accidental overwrites except the generated
-                // blank index.html scaffold, which can safely be replaced.
-                if rel == Path::new("index.html") {
-                    fs::remove_file(&dst_file)?;
-                }
+                super::check_public_path(&file.path)?;
                 let mut source = File::open(src_file)?.take(MAX_LEGACY_FILE_BYTES + 1);
                 let mut destination = fs::OpenOptions::new()
                     .write(true)

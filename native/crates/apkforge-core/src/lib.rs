@@ -1,5 +1,4 @@
-//! Secure-ish, offline-first project workspace shared by the native Android UI
-//! and host-side tests. No Java, WebView, Android SDK or third-party dependencies.
+//! Offline-first project workspace shared by Android and host-side tests.
 //!
 //! The root should be an app-private directory. This module validates relative
 //! paths and refuses symlinks. Old APKForge projects can be opened read-only.
@@ -8,10 +7,16 @@
 
 mod chat;
 mod checks;
+mod diff;
+mod editing;
 pub use checks::ProjectReport;
+pub use diff::{ChangeKind, FileDiff};
+pub use editing::{Draft, FileChange, content_hash, private_path};
 mod history;
 pub use chat::NativeChatMessage;
 mod migrate;
+mod rust_plan;
+pub use rust_plan::LocalCrate;
 pub mod zip_project;
 pub use history::NativeSnapshot;
 pub use migrate::ProjectFile;
@@ -126,7 +131,15 @@ fn valid_legacy_id(id: &str) -> bool {
 }
 
 fn safe_relative(path: &str) -> io::Result<PathBuf> {
-    if path.is_empty() || path.len() > 512 || path.contains('\\') {
+    if path.is_empty()
+        || path.len() > 512
+        || path.contains(['\\', ':'])
+        || path.chars().any(char::is_control)
+        || path.split('/').count() > 10
+        || path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.len() > 255)
+    {
         return Err(invalid("invalid relative file path"));
     }
     let result = Path::new(path);
@@ -144,6 +157,12 @@ fn safe_relative(path: &str) -> io::Result<PathBuf> {
 
 fn check_public_path(path: &str) -> io::Result<()> {
     let rel = safe_relative(path)?;
+    if path
+        .split('/')
+        .any(|part| part == ".git" || part.starts_with(".apkforge-tmp-"))
+    {
+        return Err(invalid("reserved project path"));
+    }
     if let Some(first) = rel.components().next() {
         let first = first.as_os_str().to_string_lossy();
         if first == ".snapshots" || first.starts_with(".apkforge-") || first.starts_with(".legacy-")
@@ -171,9 +190,20 @@ fn check_no_symlinks(project_dir: &Path, relative: &Path) -> io::Result<()> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension(format!("apkforge-{}.tmp", std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    // Allocate the temporary file before installing cleanup: a failed
+    // create_new must never unlink someone else's pre-existing file.
+    let (tmp, mut file) = loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".apkforge-tmp-{}-{id}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
     let result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
@@ -183,6 +213,21 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(tmp);
     }
     result
+}
+
+fn bounded_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(invalid("invalid file type or size"));
+    }
+    let mut contents = Vec::new();
+    File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut contents)?;
+    if contents.len() as u64 > limit {
+        return Err(invalid("file exceeds size limit"));
+    }
+    Ok(contents)
 }
 
 impl ProjectStore {
@@ -409,7 +454,14 @@ impl ProjectStore {
 
     pub fn open(root: impl AsRef<Path>) -> io::Result<Self> {
         let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&root)?;
+        if !fs::symlink_metadata(&root)?.is_dir() {
+            return Err(invalid("invalid workspace root"));
+        }
         fs::create_dir_all(root.join("projects"))?;
+        if !fs::symlink_metadata(root.join("projects"))?.is_dir() {
+            return Err(invalid("invalid projects directory"));
+        }
         Ok(Self { root })
     }
 
@@ -449,8 +501,10 @@ impl ProjectStore {
         if fs::symlink_metadata(&dir)?.file_type().is_symlink() {
             return Err(invalid("project directory symlink is forbidden"));
         }
-        let name = fs::read_to_string(dir.join(".apkforge-name"))?;
-        let kind = fs::read_to_string(dir.join(".apkforge-kind"))?;
+        let name = String::from_utf8(bounded_file(&dir.join(".apkforge-name"), 512)?)
+            .map_err(|_| invalid("invalid project name"))?;
+        let kind = String::from_utf8(bounded_file(&dir.join(".apkforge-kind"), 32)?)
+            .map_err(|_| invalid("invalid project kind"))?;
         Ok(ProjectInfo {
             id: id.to_string(),
             name: check_name(&name)?.to_string(),
@@ -488,18 +542,7 @@ impl ProjectStore {
                         match kind {
                             ProjectKind::Html => fs::write(
                                 dir.join("index.html"),
-                                concat!(
-                                    "<!doctype html>\n",
-                                    "<html lang=\"ru\">\n",
-                                    "  <head>\n",
-                                    "    <meta charset=\"utf-8\">\n",
-                                    "    <title>APKForge</title>\n",
-                                    "  </head>\n",
-                                    "  <body>\n",
-                                    "    <h1>Новый проект</h1>\n",
-                                    "  </body>\n",
-                                    "</html>\n"
-                                ),
+                                include_str!("html_starter.html"),
                             )?,
                             ProjectKind::Rust => {
                                 fs::create_dir(dir.join("src"))?;
@@ -508,9 +551,13 @@ impl ProjectStore {
                                     include_str!("rust_starter.rs.txt"),
                                 )?;
                                 fs::write(
+                                    dir.join("src/android.rs"),
+                                    include_str!("rust_android.rs.txt"),
+                                )?;
+                                fs::write(
                                     dir.join("Cargo.toml"),
-                                    format!(
-                                        "[package]\nname = \"apkforge_project\"\nversion = \"0.1.0\"\nedition = \"2024\"\nautobins = false\n\n[lib]\nname = \"forge_project\"\npath = \"src/main.rs\"\ncrate-type = [\"cdylib\"]\n"
+                                    String::from(
+                                        "[package]\nname = \"apkforge_project\"\nversion = \"0.1.0\"\nedition = \"2024\"\nautobins = false\n\n[lib]\nname = \"forge_project\"\npath = \"src/main.rs\"\ncrate-type = [\"cdylib\"]\n",
                                     ),
                                 )?;
                             }
@@ -581,35 +628,18 @@ impl ProjectStore {
         relative: &str,
         limit: u64,
     ) -> io::Result<Vec<u8>> {
+        check_public_path(relative)?;
         let path = self.checked_path(project_id, relative)?;
-        if fs::metadata(&path)?.len() > limit {
-            return Err(invalid("file exceeds size limit"));
-        }
-        let mut contents = Vec::new();
-        File::open(path)?
-            .take(limit.saturating_add(1))
-            .read_to_end(&mut contents)?;
-        if contents.len() as u64 > limit {
-            return Err(invalid("file exceeds size limit"));
-        }
-        Ok(contents)
+        bounded_file(&path, limit)
     }
 
     pub fn read_text(&self, project_id: &str, relative: &str) -> io::Result<String> {
-        let path = self.checked_path(project_id, relative)?;
-        if fs::metadata(&path)?.len() > MAX_TEXT_BYTES {
-            return Err(invalid("file too large for editor"));
+        let data = self.read_binary_bounded(project_id, relative, MAX_TEXT_BYTES)?;
+        if data.contains(&0) {
+            return Err(invalid("Бинарный файл нельзя открыть как текст"));
         }
-        let mut file = File::open(path)?;
-        let mut bytes = Vec::new();
-        (&mut file)
-            .take(MAX_TEXT_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_TEXT_BYTES {
-            return Err(invalid("file too large for editor"));
-        }
-        String::from_utf8(bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is not UTF-8"))
+        String::from_utf8(data)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Файл не в кодировке UTF-8"))
     }
 
     /// Match the historical AgentWorkspace quotas, including replacement size.
@@ -684,28 +714,7 @@ impl ProjectStore {
                 "Legacy project is read-only until a verified migration is available",
             ));
         }
-        if content.len() as u64 > MAX_TEXT_BYTES {
-            return Err(invalid("file too large for editor"));
-        }
-        check_public_path(relative)?;
-        self.check_workspace_quota(project_id, relative, content.len() as u64)?;
-        let path = self.checked_path(project_id, relative)?;
-        let parent = path.parent().ok_or_else(|| invalid("missing parent"))?;
-        fs::create_dir_all(parent)?;
-        // Re-check after creating parent directories.
-        let path = self.checked_path(project_id, relative)?;
-        let tmp = path.with_extension(format!("apkforge-{}.tmp", std::process::id()));
-        let result = (|| -> io::Result<()> {
-            let mut out = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-            out.write_all(content.as_bytes())?;
-            out.sync_all()?;
-            fs::rename(&tmp, &path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        self.write_binary_bounded(project_id, relative, content.as_bytes())
     }
 }
 

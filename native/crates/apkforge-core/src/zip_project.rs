@@ -27,7 +27,7 @@ pub fn export_project_zip(
     project_id: &str,
     output: &Path,
 ) -> io::Result<usize> {
-    let list = store.project_files(project_id)?;
+    let list = store.shareable_files(project_id)?;
     if list.len() > MAX_FILES {
         return Err(invalid("too many files to export"));
     }
@@ -36,11 +36,11 @@ pub fn export_project_zip(
         .ok_or_else(|| invalid("export output has no parent"))?;
     fs::create_dir_all(parent)?;
     let temporary = output.with_extension(format!("apkforge-{}.part", std::process::id()));
+    let file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)?;
     let result = (|| -> io::Result<usize> {
-        let file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)?;
         let mut writer = ZipWriter::new(file);
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         let mut total = 0u64;
@@ -84,7 +84,7 @@ pub fn import_html_zip(
 }
 
 /// Import a bounded source ZIP into a fresh workspace without running code.
-/// Cargo.toml or index.html must be at the archive root.
+/// Accept either a root project or the single directory added by GitHub.
 pub fn import_source_zip(
     store: &ProjectStore,
     archive: &Path,
@@ -114,7 +114,13 @@ fn import_zip(
     for i in 0..zip.len() {
         let mut item = zip.by_index(i).map_err(zip_err)?;
         let name = item.name().map_err(zip_err)?.into_owned();
-        if name.ends_with('/') {
+        if let Some(dir) = name.strip_suffix('/') {
+            safe_relative(dir)?;
+            if let Some(mode) = item.unix_mode() {
+                if !matches!(mode & 0o170000, 0 | 0o040000) {
+                    return Err(invalid("ZIP invalid directory"));
+                }
+            }
             continue;
         }
         let path = safe_relative(&name)?;
@@ -148,6 +154,22 @@ fn import_zip(
         }
         contents.push((name, bytes));
     }
+    if !html_only
+        && !paths.contains(Path::new("Cargo.toml"))
+        && !paths.contains(Path::new("index.html"))
+    {
+        if let Some((prefix, _)) = contents.first().and_then(|(path, _)| path.split_once('/')) {
+            let folder = format!("{prefix}/");
+            if contents.iter().all(|(path, _)| path.starts_with(&folder)) {
+                paths.clear();
+                for (path, _) in &mut contents {
+                    path.drain(..folder.len());
+                    check_public_path(path)?;
+                    paths.insert(safe_relative(path)?);
+                }
+            }
+        }
+    }
     let project_kind = if !html_only && paths.contains(Path::new("Cargo.toml")) {
         ProjectKind::Rust
     } else if paths.contains(Path::new("index.html")) {
@@ -156,7 +178,7 @@ fn import_zip(
         return Err(invalid(if html_only {
             "HTML project ZIP needs root index.html"
         } else {
-            "Нужен Cargo.toml или index.html в корне ZIP"
+            "Нужен Cargo.toml или index.html в корне ZIP или в одной общей папке"
         }));
     };
     let new = store.create_project(project_name, project_kind, false)?;
@@ -189,6 +211,40 @@ mod tests {
                 .as_nanos()
         ));
         (ProjectStore::open(root.join("apkforge")).unwrap(), root)
+    }
+
+    #[test]
+    fn github_archive_is_unwrapped_once_and_revalidated() {
+        let (s, root) = setup();
+        for (i, extra) in [
+            "css/test.css",
+            ".apkforge-name",
+            "../test",
+            "js//broken.js",
+            "dir/.git/config",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let zip = root.join(format!("src{i}.zip"));
+            let mut w = ZipWriter::new(File::create(&zip).unwrap());
+            let opts = SimpleFileOptions::default();
+            w.add_directory("my-project-main/", opts).unwrap();
+            w.start_file("my-project-main/index.html", opts).unwrap();
+            w.write_all(b"ok").unwrap();
+            w.start_file(format!("my-project-main/{extra}"), opts)
+                .unwrap();
+            w.write_all(b"style").unwrap();
+            w.finish().unwrap();
+            let imported = import_source_zip(&s, &zip, "Import");
+            if i == 0 {
+                let id = imported.unwrap().id;
+                assert_eq!(s.read_text(&id, "index.html").unwrap(), "ok");
+                assert_eq!(s.read_text(&id, extra).unwrap(), "style");
+            } else {
+                assert!(imported.is_err(), "{extra}");
+            }
+        }
     }
 
     #[test]

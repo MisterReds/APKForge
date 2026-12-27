@@ -1,86 +1,44 @@
-//! A dependency-free NativeActivity example. Change the four RGBA color bytes.
+//! Счётчик касаний. Измени палитру, шаг или рисунок и пересобери APK.
+mod android;
+use android::{Activity, Canvas};
 use std::ffi::c_void;
 
-type WindowFn = unsafe extern "C" fn(*mut Activity, *mut c_void);
-type ActivityFn = unsafe extern "C" fn(*mut Activity);
+const COLORS: [[u8; 3]; 4] = [
+    [119, 245, 182], [115, 199, 255], [210, 160, 254], [251, 199, 101],
+];
 
-// Prefixes of the NDK's ANativeActivity and ANativeActivityCallbacks.
-#[repr(C)]
-struct Activity {
-    callbacks: *mut Callbacks,
-}
-#[repr(C)]
-struct Callbacks {
-    start: Option<ActivityFn>,
-    resume: Option<ActivityFn>,
-    save: Option<unsafe extern "C" fn(*mut Activity, *mut usize) -> *mut c_void>,
-    pause: Option<ActivityFn>,
-    stop: Option<ActivityFn>,
-    destroy: Option<ActivityFn>,
-    focus: Option<unsafe extern "C" fn(*mut Activity, i32)>,
-    window_created: Option<WindowFn>,
-    window_resized: Option<WindowFn>,
-    window_redraw: Option<WindowFn>,
-}
-#[repr(C)]
-struct Buffer {
-    width: i32,
-    height: i32,
-    stride: i32,
-    format: i32,
-    bits: *mut c_void,
-    reserved: [u32; 6],
+fn tapped(count: u32) -> u32 {
+    (count + 1) % 1000
 }
 
-#[link(name = "android")]
-unsafe extern "C" {
-    fn ANativeWindow_setBuffersGeometry(window: *mut c_void, w: i32, h: i32, format: i32) -> i32;
-    fn ANativeWindow_lock(window: *mut c_void, buffer: *mut Buffer, bounds: *mut c_void) -> i32;
-    fn ANativeWindow_unlockAndPost(window: *mut c_void) -> i32;
-}
+fn paint(canvas: &mut Canvas, count: u32) {
+    let accent = COLORS[count as usize % COLORS.len()];
+    let x = canvas.width / 2;
+    let y = canvas.height / 2;
+    let r = canvas.width.min(canvas.height) * 3 / 10;
 
-unsafe extern "C" fn draw(_: *mut Activity, window: *mut c_void) {
-    if window.is_null() {
-        return;
+    canvas.gradient([26, 46, 63], [8, 17, 27]);
+    canvas.circle(x, y, r + 8, [39, 68, 83]);
+    canvas.circle(x, y, r, accent);
+    canvas.circle(x, y, r - 6, [15, 33, 46]);
+    canvas.number(x, y, count, (r / 8).max(1), accent);
+
+    // Индикатор смены цвета и кнопка «+». Нажать можно в любом месте.
+    for i in 0..4 {
+        let active = i == (count % 4) as i32;
+        let color = if active { accent } else { [55, 80, 93] };
+        canvas.circle(x + (i * 2 - 3) * r / 8, y - 4 * r / 3, r / 22, color);
     }
-    unsafe {
-        // WINDOW_FORMAT_RGBA_8888
-        if ANativeWindow_setBuffersGeometry(window, 0, 0, 1) != 0 {
-            return;
-        }
-        let mut buffer = std::mem::MaybeUninit::<Buffer>::uninit();
-        if ANativeWindow_lock(window, buffer.as_mut_ptr(), std::ptr::null_mut()) != 0 {
-            return;
-        }
-        let buffer = buffer.assume_init();
-        if !buffer.bits.is_null()
-            && buffer.format == 1
-            && buffer.width > 0
-            && buffer.height > 0
-            && buffer.stride >= buffer.width
-        {
-            let pixels = buffer.bits.cast::<[u8; 4]>();
-            for y in 0..buffer.height as usize {
-                for x in 0..buffer.width as usize {
-                    pixels
-                        .add(y * buffer.stride as usize + x)
-                        .write([92, 52, 189, 255]);
-                }
-            }
-        }
-        ANativeWindow_unlockAndPost(window);
-    }
+    let by = y + 4 * r / 3;
+    canvas.circle(x, by, r / 5, accent);
+    canvas.rect(x - r / 10, by - r / 45, r / 5, r / 22, [10, 33, 40]);
+    canvas.rect(x - r / 45, by - r / 10, r / 22, r / 5, [10, 33, 40]);
 }
 
+// Android вызывает эту функцию при запуске приложения.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut Activity, _: *mut c_void, _: usize) {
-    unsafe {
-        if let Some(activity) = activity.as_mut()
-            && let Some(callbacks) = activity.callbacks.as_mut()
-        {
-            callbacks.window_created = Some(draw);
-            callbacks.window_resized = Some(draw);
-            callbacks.window_redraw = Some(draw);
-        }
-    }
+unsafe extern "C" fn ANativeActivity_onCreate(
+    activity: *mut Activity, saved: *mut c_void, size: usize,
+) {
+    unsafe { android::start(activity, saved, size) }
 }

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Новый проект</title>
+  <style>
+    :root { color-scheme: dark; --accent: #91f6bc; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; min-height: 100dvh;
+      padding: 26px; display: grid; place-items: center;
+      font: 16px system-ui, sans-serif; color: #effaf9;
+      background: radial-gradient(ellipse at top right, #1e3a41, #09121c 68%);
+    }
+    main { width: min(100%, 370px); text-align: center; }
+    h1 { font-size: 25px; letter-spacing: -.6px; }
+    small { color: var(--accent); letter-spacing: 3px; font-weight: 700; }
+    output {
+      display: grid; place-items: center;
+      margin: 32px auto; width: min(66vw, 250px); aspect-ratio: 1;
+      border: 2px solid #385c61; border-radius: 50%;
+      font: 700 clamp(42px, 13vw, 70px) system-ui, sans-serif;
+      box-shadow: 0 0 0 10px #20343c88; background: #142630;
+    }
+    button {
+      font: inherit; font-weight: 650; border: none; border-radius: 16px;
+      width: 100%; padding: 18px; color: #0c292a; background: var(--accent);
+      cursor: pointer; touch-action: manipulation;
+    }
+    button:active { transform: scale(.97); }
+    #reset { background: transparent; color: #a8beca; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <small>МОЙ СЧЁТЧИК</small>
+    <h1>Новый проект</h1>
+    <output id="value" aria-live="polite">0</output>
+    <button id="add">Прибавить 1</button>
+    <button id="reset">Сбросить</button>
+  </main>
+  <script>
+    const value = document.querySelector('#value');
+    let count = 0;
+    function setCount(n) {
+      count = n;
+      value.textContent = count;
+    }
+    document.querySelector('#add').onclick = () => setCount(count + 1);
+    document.querySelector('#reset').onclick = () => setCount(0);
+  </script>
+</body>
+</html>
