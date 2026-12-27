@@ -5,7 +5,7 @@ use std::{io, time::Duration};
 #[derive(Default)]
 pub(super) struct Editor {
     /// The saved file identity is changed only after a successful read.
-    path: String,
+    pub(super) path: String,
     text: String,
     base: String,
     requested: String,
@@ -160,7 +160,7 @@ impl ForgeApp {
         match disk {
             Ok(text) if !self.dirty => {
                 self.editor.select(&self.editor.path.clone(), text);
-                self.status = "Открыт файл с изменениями из терминала".into();
+                self.status = "Открыта обновлённая версия файла".into();
             }
             _ => self.editor.conflict = true,
         }
@@ -547,8 +547,6 @@ impl ForgeApp {
         };
         let id = &project.id;
         let read_only = project.legacy;
-        #[cfg(feature = "qwen-agent")]
-        let read_only = read_only || self.qwen_busy;
         if ui.available_height() > 360. {
             ui.heading(&project.name);
         }

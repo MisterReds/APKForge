@@ -77,15 +77,34 @@ fn display_terminal(ui: &mut egui::Ui, screen: &apkforge_runtime::TerminalScreen
             ui.add(egui::Label::new(job).extend().selectable(false));
         });
 }
+pub(super) fn qwen_command(
+    app: &winit::platform::android::activity::AndroidApp,
+    home: &std::path::Path,
+) -> Result<Command, String> {
+    fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    if !fs::symlink_metadata(home).is_ok_and(|m| m.is_dir()) {
+        return Err("Неверная папка Qwen.".into());
+    }
+    let tools = super::local_tools::bundled(app)?;
+    if !tools.qwen_ready() {
+        let asset = app
+            .asset_manager()
+            .open(c"qwen-code.tar.gz")
+            .ok_or("В APK нет Qwen Code.")?;
+        tools
+            .install_qwen(asset)
+            .map_err(|e| format!("Подготовка Qwen. {e}"))?;
+    }
+    let mut command = tools.qwen().map_err(|e| e.to_string())?;
+    command.env("HOME", home);
+    Ok(command)
+}
+
 impl ForgeApp {
-    fn start_qwen(&mut self, ctx: &egui::Context) -> Result<(), String> {
+    pub(super) fn start_qwen(&mut self, ctx: &egui::Context) -> Result<(), String> {
         let app = self.android_app.clone().ok_or("Нет Android Activity")?;
         let tools = super::local_tools::bundled(&app)?;
         let home = self.private_files_path().join("local-qwen");
-        fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-        if !fs::symlink_metadata(&home).is_ok_and(|m| m.is_dir()) {
-            return Err("Неверная папка Qwen.".into());
-        }
         let mut cwd = home.clone();
         if let Some(p) = self.project.as_ref().filter(|p| !p.legacy) {
             if self.dirty {
@@ -112,17 +131,8 @@ impl ForgeApp {
         let context = ctx.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<Command, String> {
-                if !tools.qwen_ready() {
-                    let asset = app
-                        .asset_manager()
-                        .open(c"qwen-code.tar.gz")
-                        .ok_or("В APK нет Qwen Code.")?;
-                    tools
-                        .install_qwen(asset)
-                        .map_err(|e| format!("Подготовка Qwen. {e}"))?;
-                }
-                let mut command = tools.qwen().map_err(|e| e.to_string())?;
-                command.current_dir(cwd).env("HOME", home);
+                let mut command = qwen_command(&app, &home)?;
+                command.current_dir(cwd);
                 Ok(command)
             })();
             let _ = tx.send(result);

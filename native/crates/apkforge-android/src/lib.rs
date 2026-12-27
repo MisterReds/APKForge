@@ -22,6 +22,8 @@ mod android_share;
 mod backup;
 #[cfg(target_os = "android")]
 mod clipboard;
+#[cfg(all(target_os = "android", feature = "qwen-agent"))]
+mod conversation;
 mod design;
 #[cfg(all(target_os = "android", feature = "device-probe"))]
 mod device_probe;
@@ -191,16 +193,8 @@ pub struct ForgeApp {
     imported_asset:
         Option<std::sync::mpsc::Receiver<Result<Option<android_import::ImportedAsset>, String>>>,
     preview: Option<apkforge_preview::PreviewHandle>,
-    #[cfg(feature = "qwen-agent")]
-    qwen_bridge_url: String,
-    #[cfg(feature = "qwen-agent")]
-    qwen_bridge_token: String,
-    #[cfg(feature = "qwen-agent")]
-    qwen_prompt: String,
-    #[cfg(feature = "qwen-agent")]
-    qwen_result: Option<std::sync::mpsc::Receiver<(String, String, bool)>>,
-    #[cfg(feature = "qwen-agent")]
-    qwen_busy: bool,
+    #[cfg(all(target_os = "android", feature = "qwen-agent"))]
+    agents: conversation::Agents,
 }
 
 impl ForgeApp {
@@ -260,16 +254,8 @@ impl ForgeApp {
             #[cfg(all(target_os = "android", feature = "native-html-build"))]
             imported_asset: None,
             preview: None,
-            #[cfg(feature = "qwen-agent")]
-            qwen_bridge_url: String::new(),
-            #[cfg(feature = "qwen-agent")]
-            qwen_bridge_token: String::new(),
-            #[cfg(feature = "qwen-agent")]
-            qwen_prompt: String::new(),
-            #[cfg(feature = "qwen-agent")]
-            qwen_result: None,
-            #[cfg(feature = "qwen-agent")]
-            qwen_busy: false,
+            #[cfg(all(target_os = "android", feature = "qwen-agent"))]
+            agents: Default::default(),
         }
     }
 
@@ -870,150 +856,6 @@ impl ForgeApp {
         }
     }
 
-    #[cfg(feature = "qwen-agent")]
-    fn render_qwen_agent(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Qwen Code · защищённый HTTPS Bridge");
-        ui.label("Официальный Qwen CLI запускается на твоём Linux-хосте, а не на телефоне.");
-        ui.small("URL и токен остаются только в оперативной памяти APKForge: не записываются в проекты или Git.");
-        ui.horizontal_wrapped(|ui| {
-            ui.label("HTTPS-мост:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.qwen_bridge_url)
-                    .hint_text("https://bridge.example.org")
-                    .desired_width(250.0),
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Токен моста:");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.qwen_bridge_token)
-                    .password(true)
-                    .hint_text("Секретный Bearer-токен"),
-            );
-        });
-        let selected = self
-            .project
-            .as_ref()
-            .filter(|p| !p.legacy && p.kind == ProjectKind::Html)
-            .map(|p| p.id.clone());
-        if let Some(id) = &selected {
-            if let Some(store) = &self.store {
-                if let Ok(messages) = store.native_chat(id, "qwen") {
-                    egui::ScrollArea::vertical()
-                        .max_height(180.0)
-                        .show(ui, |ui| {
-                            for entry in messages.iter().rev().take(12).rev() {
-                                ui.group(|ui| {
-                                    ui.strong(match entry.role.as_str() {
-                                        "user" => "Ты",
-                                        "assistant" => "Qwen Code",
-                                        _ => "Ошибка",
-                                    });
-                                    ui.label(&entry.text);
-                                });
-                            }
-                        });
-                }
-            }
-            ui.label("Задача для Qwen Code:");
-            ui.add(
-                egui::TextEdit::multiline(&mut self.qwen_prompt)
-                    .desired_rows(3)
-                    .hint_text("Измени существующий HTML-проект..."),
-            );
-        } else {
-            ui.label("Выбери и открой редактируемый HTML-проект.");
-        }
-        let enabled = selected.is_some() && !self.qwen_busy && !self.dirty;
-        if ui
-            .add_enabled(
-                enabled,
-                egui::Button::new("Подтвердить и запустить Qwen Code"),
-            )
-            .clicked()
-        {
-            let url = self.qwen_bridge_url.clone();
-            let token = self.qwen_bridge_token.clone();
-            let task = self.qwen_prompt.trim().to_owned();
-            let store = self.store.as_ref().unwrap().clone();
-            let id = selected.unwrap();
-            // Check validation before launching a background task.
-            match apkforge_agent::QwenBridge::new(&url, &token) {
-                Err(error) => self.status = format!("Qwen: {error}"),
-                Ok(_) => {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let outcome = (|| -> Result<apkforge_agent::RunReport, String> {
-                            let bridge = apkforge_agent::QwenBridge::new(&url, &token)
-                                .map_err(|e| e.to_string())?;
-                            let recent = store
-                                .native_chat(&id, "qwen")
-                                .map_err(|e| e.to_string())?
-                                .into_iter()
-                                .map(|m| apkforge_agent::ChatSummary {
-                                    role: m.role,
-                                    content: m.text,
-                                })
-                                .collect::<Vec<_>>();
-                            store
-                                .append_native_chat(&id, "qwen", "user", &task)
-                                .map_err(|e| e.to_string())?;
-                            let result = bridge
-                                .run_approved(&store, &id, &task, &recent, true)
-                                .map_err(|e| e.to_string())?;
-                            store
-                                .append_native_chat(&id, "qwen", "assistant", &result.summary)
-                                .map_err(|e| e.to_string())?;
-                            Ok(result)
-                        })();
-                        let changed = outcome.is_ok();
-                        let status = match outcome {
-                            Ok(ok) => {
-                                format!("Qwen: {} (изменено файлов: {})", ok.summary, ok.file_count)
-                            }
-                            Err(error) => {
-                                let safe = error.chars().take(500).collect::<String>();
-                                let _ = store.append_native_chat(&id, "qwen", "error", &safe);
-                                format!("Qwen: {safe}")
-                            }
-                        };
-                        let _ = tx.send((id, status, changed));
-                    });
-                    self.qwen_result = Some(rx);
-                    self.qwen_busy = true;
-                    self.status = "Qwen Code выполняет задачу на HTTPS-мосте...".into();
-                    self.qwen_prompt.clear();
-                }
-            }
-        }
-        if self.qwen_busy {
-            ui.small("Выполняется запрос. Не редактируй проект до завершения.");
-            if let Some(rx) = &self.qwen_result {
-                match rx.try_recv() {
-                    Ok((id, status, changed)) => {
-                        self.status = status;
-                        self.qwen_busy = false;
-                        self.qwen_result = None;
-                        if changed
-                            && self.project.as_ref().map(|p| p.id.as_str()) == Some(id.as_str())
-                        {
-                            self.load_file();
-                        }
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        self.qwen_busy = false;
-                        self.qwen_result = None;
-                        self.status = "Qwen: выполнение прервано".into();
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(300));
-                    }
-                }
-            }
-        }
-    }
-
     #[cfg(target_os = "android")]
     fn launch_local_agent_cli(&mut self, kind: &str) {
         if self.terminal.is_some() {
@@ -1096,29 +938,29 @@ impl ForgeApp {
 
     fn render_agents(&mut self, ui: &mut egui::Ui) {
         ui.heading("Агенты");
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "qwen-agent"))]
         {
-            self.agent_controls(ui);
-            if self.login.running() || self.terminal.is_some() || !self.terminal_status.is_empty() {
+            let mut agents = std::mem::take(&mut self.agents);
+            agents.show(self, ui);
+            self.agents = agents;
+            if self.login.running()
+                || self.terminal.is_some()
+                || !self.terminal_status.is_empty()
+                || !self.agents.can_show_history()
+            {
                 return;
             }
         }
+        #[cfg(all(target_os = "android", not(feature = "qwen-agent")))]
+        self.agent_controls(ui);
         #[cfg(not(target_os = "android"))]
-        ui.small("Локальные CLI доступны только в Android-версии.");
-        ui.separator();
-        #[cfg(feature = "qwen-agent")]
-        self.render_qwen_agent(ui);
-        #[cfg(not(feature = "qwen-agent"))]
-        ui.label("Qwen Code Bridge отключён в этой сборке Rust.");
-
+        ui.small("Чат и терминалы доступны на Android.");
         let (Some(store), Some(project)) = (&self.store, &self.project) else {
-            ui.label("Выбери проект, чтобы просмотреть историю переписок.");
             return;
         };
         let origin = match store.imported_legacy_id(&project.id) {
             Ok(Some(id)) => id,
             Ok(None) => {
-                ui.label("История переписок нового проекта отсутствует.");
                 return;
             }
             Err(e) => {
@@ -1172,6 +1014,13 @@ impl eframe::App for ForgeApp {
         self.editor_tick(ui.ctx());
         #[cfg(target_os = "android")]
         self.login_tick(ui.ctx());
+        #[cfg(all(target_os = "android", feature = "qwen-agent"))]
+        self.agents.tick(
+            ui.ctx(),
+            self.store.as_ref(),
+            &mut self.status,
+            self.tab == Tab::Agents,
+        );
         #[cfg(target_os = "android")]
         self.linux.tick(ui.ctx(), &mut self.status);
         #[cfg(all(target_os = "android", feature = "native-html-build"))]

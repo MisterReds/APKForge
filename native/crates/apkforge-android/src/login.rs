@@ -9,7 +9,7 @@ pub(super) struct Login {
     pending: Option<Pending>,
     mode: Option<Action>,
     challenge: Option<Event>,
-    connected: Option<bool>,
+    pub(super) connected: Option<bool>,
     message: String,
     failed: bool,
     logout: bool,
@@ -135,7 +135,7 @@ impl ForgeApp {
             .env("CODEX_HOME", state);
         Ok(c)
     }
-    fn start_sign_in(&mut self, action: Action) {
+    pub(super) fn start_sign_in(&mut self, action: Action) {
         if self.login.running() {
             return;
         }
