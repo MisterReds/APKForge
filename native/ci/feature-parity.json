@@ -9,31 +9,41 @@
       "id": "identity",
       "legacy": "AndroidManifest.xml / app signing",
       "status": "implemented-unverified",
-      "evidence": []
+      "evidence": [
+        "The source manifest targets org.apkforge.mobile, but the public 2.0.0 build explicitly targets org.apkforge.mobile.preview (code 200). It cannot upgrade the historical package."
+      ]
     },
     {
       "id": "signature",
       "legacy": "v1.8.0 APK signing identity",
       "status": "blocked",
-      "evidence": []
+      "evidence": [
+        "The certificate in ../docs/preview-cert.sha256 belongs to the public preview line. Proof of the original release signing identity is still required."
+      ]
     },
     {
       "id": "android-device",
       "legacy": "Android install, startup and lifecycle",
       "status": "blocked",
-      "evidence": []
+      "evidence": [
+        "Android 15 emulator, x86_64 with ARM64 translation only. Physical ARM64 Android 16 acceptance is pending."
+      ]
     },
     {
       "id": "project-list",
       "legacy": "ProjectManager: index/projects selection",
       "status": "partial",
-      "evidence": []
+      "evidence": [
+        "The preview app lists native projects retained across updates. Read-only legacy discovery is covered by apkforge-core tests."
+      ]
     },
     {
       "id": "project-create-rename-select",
       "legacy": "ProjectManager.create/rename/select",
       "status": "partial",
-      "evidence": []
+      "evidence": [
+        "apkforge-core covers native project metadata and file operations. HTML/Rust project creation and selection tested in the public package."
+      ]
     },
     {
       "id": "legacy-metadata-migration",
@@ -49,7 +59,7 @@
       "legacy": "studio.html editor, AgentWorkspace file operations",
       "status": "partial",
       "evidence": [
-        "egui native Android file list, UTF-8 load/save, edit private clones, guarded dirty state; ARM64 cargo check only"
+        "UTF-8 and Cyrillic text via Android EditText, save and reopen verified on emulator. Search, replace, drafts and file operations are covered by apkforge-core."
       ]
     },
     {
@@ -57,8 +67,7 @@
       "legacy": "MainActivity ZIP/SAF import/export",
       "status": "partial",
       "evidence": [
-        "Rust core ZIP import/export with 3 tests, safety bounds and original-project preservation",
-        "JNI Android share-target Rust/HTML source ZIP import and MediaStore project ZIP export implemented (not physical-device tested)"
+        "ZIP sharing and MediaStore export, plus password-protected ZIP transfer with signing key. Android 15 Files to APKForge restore succeeded in a clean profile."
       ]
     },
     {
@@ -66,9 +75,7 @@
       "legacy": "ZipApkEngine / HTML->APK signing",
       "status": "partial",
       "evidence": [
-        "Rust apkforge-packager: 4 host unit tests pass, external HTML→APK template+signed ECDSA test APK verified by Android apksigner/aapt on K11",
-        "Android aarch64 cross-check of Rust packager without optional keygen passes; NOT integrated into APKForge Android UI or installed on device",
-        "Android egui Rust build tab has feature-gated direct packager/signing call; no Android device tests, no SAF export/installation"
+        "The Android Build tab signs HTML apps. Android 15 emulator installed and ran test APKs, including an update with the restored key."
       ]
     },
     {
@@ -76,7 +83,7 @@
       "legacy": "LocalLinuxRuntime native Gradle/Cargo task",
       "status": "partial",
       "evidence": [
-        "Rust NativeActivity template, offline ARM64 Cargo build with local or cached dependencies, ELF validation and per-project signing. In-app build not device-verified."
+        "Built, signed, installed and ran a Rust NativeActivity app with bundled rustc/LLD, then updated it through the system installer. Full Gradle/Cargo workflows in Debian still need device testing."
       ]
     },
     {
@@ -92,16 +99,17 @@
       "id": "project-validation",
       "legacy": "ProjectChecks, ZIP validation",
       "status": "partial",
-      "evidence": ["crates/apkforge-core/src/checks.rs and zip_project.rs", "../docs/preview-1.8.5.md: HTML check in Android 15 emulator. No automated WebView JS execution."]
+      "evidence": [
+        "crates/apkforge-core/src/checks.rs and zip_project.rs",
+        "../docs/preview-1.8.5.md: HTML check in Android 15 emulator. No automated WebView JS execution."
+      ]
     },
     {
       "id": "history-snapshot-diff",
       "legacy": "ProjectManager.snapshot/changes",
       "status": "partial",
       "evidence": [
-        "cargo test -p apkforge-core: legacy_snapshots_and_chats_read_only (metadata read-only only; no diff/snapshot)",
-        "Native Rust project snapshots with safe restore-as-copy and 30-version limit; diff not implemented; legacy snapshots still read-only",
-        "Native egui history UI can create immutable native snapshots and restore as new projects; no diff yet"
+        "Native snapshot, diff, restore-as-copy and agent checkpoint implemented. apkforge-core diff tests cover changes and corrupt snapshots. Legacy history remains read-only in place."
       ]
     },
     {
@@ -116,38 +124,41 @@
     {
       "id": "release-history",
       "legacy": "ProjectManager.release",
-      "status": "missing",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "Native APK archive, version, SHA-256, signature view, export, install, GitHub publish and explicit deletion in apkforge-android/src/builds.rs. Import of original release history is unverified."
+      ]
     },
     {
       "id": "chat-history",
       "legacy": "AgentChatStore / per-project transcripts",
       "status": "partial",
       "evidence": [
-        "cargo test -p apkforge-core: legacy_snapshots_and_chats_read_only (readonly transcript only; no chat send/sync)",
-        "Rust-native per-project qwen/chatgpt history in app-private atomic JSON (85 messages, 700KiB cap); 1 unit test passes; legacy chat read-only"
+        "Native per-project histories, explicit context selection and storage in the protected transfer archive. Loading legacy chat data is read-only."
       ]
     },
     {
       "id": "chatgpt-auth-and-settings",
       "legacy": "ChatGptAuth / APKForge preferences",
-      "status": "missing",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "The official Codex app-server handles the browser or device-code session, check and logout. Real browser launch and device challenge observed. No personal account used. Legacy settings migration remains open."
+      ]
     },
     {
       "id": "chatgpt-agent-tools",
       "legacy": "ChatGptAgent + ResponsesSseParser",
-      "status": "missing",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "Codex CLI project tasks with explicit file selection and manual change review. Tested no-session and cancel flows on Android and structured CLI replies using a local test provider. No live account test."
+      ]
     },
     {
       "id": "qwen-agent",
       "legacy": "QwenBridgeClient",
       "status": "partial",
       "evidence": [
-        "Rust apkforge-agent HTTPS Qwen Bridge compatible with prior Qwen CLI server, 3 host tests pass",
-        "egui qwen-agent feature provides ephemeral token, explicit execution approval, background task and updates to native workspace; no live Android test or persisted secure credentials",
-        "Android Agents panel can also launch official Qwen CLI interactively through Rust PTY, installed by user-approved Node22/npm bootstrap; physical Android unverified"
+        "Bundled Qwen Code and Node.js, interactive provider setup and optional Qwen Bridge. Real Android Qwen CLI in project chat with local fixture responses, two-file review, rejection, snapshot, apply, build and launch."
       ]
     },
     {
@@ -155,8 +166,7 @@
       "legacy": "AgentWorkspace, LocalCommandRunner",
       "status": "partial",
       "evidence": [
-        "Rust Qwen Bridge validates path, file-size and total-project quotas; snapshots before apply, rejects legacy edits, requires explicit user task approval",
-        "Android device/provider end-to-end permission boundary not tested"
+        "Selected files, response limits, path checks, source fingerprint and pre-apply checkpoint. Full interactive CLI has app-level file access. Provider and physical-device acceptance pending."
       ]
     },
     {
@@ -164,8 +174,7 @@
       "legacy": "EmbeddedTerminalActivity, termux emulator",
       "status": "partial",
       "evidence": [
-        "Rust libc::openpty + setsid + vt100 worker terminal: real PTY host test passes; egui Linux UI line/Ctrl+C wired",
-        "No physical Android/Bionic/PRoot compatibility test or PTY resize/soft keyboard test"
+        "Rust PTY, Android shell, Node.js, QuickJS, rustc, LLD, Codex and Qwen Code ran in the Android 15 emulator. Debian and physical-device coverage remain open."
       ]
     },
     {
@@ -173,11 +182,7 @@
       "legacy": "LocalLinuxRuntime ARM64 Debian/PRoot",
       "status": "partial",
       "evidence": [
-        "Rust apkforge-runtime: pinned 30MiB Debian ARM64 tar.gz extracted on K11 with 4,226 entries and 97,241,587 expanded content bytes, verified Perl hardlinks",
-        "Android NativeActivity on-device installer/download/PRoot/launcher is NOT implemented or tested",
-        "Rust apkforge-runtime::PRootConfig: unit-tested bind mounts, environment, approval refusal and app-private workspace validation; no real Android PRoot execution",
-        "Original ARM64 PRoot executable, loader and libraries bundled (~330 KiB) with GPL notice; new Rust UI status and 8-second PRoot version probe; Android device not tested",
-        "Rust Android JNI Sharesheet imports gzip magic-only Debian archive in worker, SHA-256-pinned full extraction to existing files/arm64-linux root; Android device test pending"
+        "Pinned Debian download and rootfs extraction tested on the host. GUI has explicit download, import and launch probe. Running an ARM64 guest under PRoot on a physical phone remains unverified."
       ]
     },
     {
@@ -185,8 +190,7 @@
       "legacy": "LocalLinuxRuntime Rust/JDK/SDK/NDK installers",
       "status": "partial",
       "evidence": [
-        "Rust install_toolchain has Debian APT compiler bootstrap and pinned HTTPS Android SDK/NDK/Gradle, Node22, Rustup target, cargo-ndk; 6 host runtime tests pass",
-        "egui Android Linux screen has eight asynchronous, user-approved steps; real Android install not tested and npm agent package versions track @latest"
+        "The signed APK includes native compilers, JS engines, Codex and Qwen Code. Rust sysroot and Qwen payload extraction exercised. Optional Debian Android/Gradle/Cargo installers need device acceptance."
       ]
     },
     {
@@ -194,26 +198,32 @@
       "legacy": "LocalApkProvider, Android package installer",
       "status": "partial",
       "evidence": [
-        "Rust JNI MediaStore exports generated APK to Download/APKForge and launches Android system installer; on-device verification pending"
+        "MediaStore export and Android package installer exercised, including permission grant and signed Rust APK update with unchanged firstInstallTime."
       ]
     },
     {
       "id": "unicode-ime",
       "legacy": "Android input UI incl Cyrillic, copy/paste and IME",
-      "status": "blocked",
-      "evidence": []
+      "status": "partial",
+      "evidence": [
+        "Android system EditText, Cyrillic copy/paste, saving and reopening tested on an Android 15 emulator. Physical Android 16 IME acceptance pending."
+      ]
     },
     {
       "id": "migration-no-loss",
       "legacy": "Original package data, history, chats, settings",
       "status": "blocked",
-      "evidence": []
+      "evidence": [
+        "2.0.0 preserves public preview data and can transfer a native project with its signing key. An in-place historical migration, including credentials, has not been demonstrated."
+      ]
     },
     {
       "id": "end-to-end-regression",
       "legacy": "Entire studio UI test matrix and on-device workflows",
       "status": "blocked",
-      "evidence": []
+      "evidence": [
+        "See ../docs/release-2.0.0.md for scoped emulator and host evidence. Original package, physical device and live account gates are still open."
+      ]
     }
   ],
   "highest_known_installed_version_code": 184
